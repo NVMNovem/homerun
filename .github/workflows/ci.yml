@@ -24,3 +24,7 @@ jobs:
       - run: swift test --skip-build --parallel
       - name: Bundle (ad-hoc signed)
         run: Scripts/make-bundle.sh
+      - name: CLI smoke test (async subcommands run)
+        run: |
+          .build/Homerun.app/Contents/MacOS/homerun --help
+          .build/Homerun.app/Contents/MacOS/homerun doctor || test $? -eq 1

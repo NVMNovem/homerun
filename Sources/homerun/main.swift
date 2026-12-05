@@ -1,6 +1,7 @@
 // homerun: the command line tool. Ships inside Homerun.app (Contents/MacOS/homerun); every
 // command goes to homerund over XPC.
 
+import ArgumentParser
 import HomerunCLI
 import HomerunCore
 import HomerunMac
@@ -15,4 +16,11 @@ struct LaunchAgentService: AgentService {
 CLIEnvironment.current = CLIEnvironment(
     connection: XPCAgentConnection(), service: LaunchAgentService(),
     localFacts: { MacSystemFacts.gather(paths: .standard) })
-await HomerunCommand.main()
+// Parsed and run by hand: in top-level code `HomerunCommand.main()` resolves to the synchronous
+// overload, which cannot run async subcommands.
+do {
+    var command = try HomerunCommand.parseAsRoot()
+    if var async = command as? AsyncParsableCommand { try await async.run() } else { try command.run() }
+} catch {
+    HomerunCommand.exit(withError: error)
+}

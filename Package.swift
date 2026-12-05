@@ -45,7 +45,10 @@ targets += [
         .product(name: "ContainerizationOS", package: "containerization"),
     ]),
     // The command line tool. Talks to homerund over XPC.
-    .executableTarget(name: "homerun", dependencies: ["HomerunCLI", "HomerunMac"]),
+    .executableTarget(name: "homerun", dependencies: [
+        "HomerunCLI", "HomerunMac",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+    ]),
     .testTarget(name: "HomerunMacTests", dependencies: ["HomerunMac"]),
 ]
 #endif
