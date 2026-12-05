@@ -1,0 +1,210 @@
+import Foundation
+import Testing
+@testable import HomerunCore
+
+@Suite struct RunnerPoolTests {
+    func pool(_ scope: RunnerScope, _ envs: [RunnerEnvironment] = [environment()], memory: UInt64 = 16,
+              registry: FakeRegistry, host: FakeHost, fallback: FallbackVariable? = nil,
+              idleRecycle: Int = 3600, collect: StatusLog? = nil) -> RunnerPool {
+        RunnerPool(configuration: PoolConfiguration(scope: scope, environments: envs, idleRecycleSeconds: idleRecycle,
+                                                    pollSeconds: 1, fallbackVariable: fallback),
+                   registry: registry, host: host, budget: MemoryBudget(installedBytes: memory * gib),
+                   machineID: "mac1", sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
+                   onStatus: { collect?.add($0) })
+    }
+
+    final class StatusLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [RunnerPoolStatus] = []
+        func add(_ s: RunnerPoolStatus) { lock.withLock { all.append(s) } }
+        var last: RunnerPoolStatus? { lock.withLock { all.last } }
+        var problems: [String] { lock.withLock { all.compactMap(\.problem) } }
+    }
+
+    static let org = RunnerScope.organization(name: "NVMNovem", runnerGroupID: 7)
+
+    // MARK: Warm (organisation)
+
+    @Test func keepsOneWarmRunnerAndReplacesItAfterItsJob() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let task = Task { await pool(Self.org, registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let first = await host.machines[0]
+        first.listen(); first.runJob(); first.finish()
+        #expect(await eventually { await host.machines.count == 2 })
+        #expect(await eventually { await registry.removed == [1] })
+        #expect(await host.jitConfigs == ["jit-1", "jit-2"])
+        let reg = await registry.registered[0]
+        #expect(reg.target == .organization("NVMNovem"))
+        #expect(reg.labels == ["self-hosted", "Linux", "ARM64", "homerun", "homerun-default"])
+        #expect(reg.name.hasPrefix("homerun-mac1-"))
+        task.cancel(); await task.value
+    }
+
+    @Test func aBusyRunnerGetsAnIdleSuccessorOnlyIfItFits() async {
+        // 24 GB: budget 18 GB, so a second 8 GB runner fits next to a busy one.
+        let registry = FakeRegistry(), host = FakeHost()
+        let big = Task { await pool(Self.org, memory: 24, registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await host.machines[0].runJob()
+        #expect(await eventually { await host.machines.count == 2 })
+        big.cancel(); await big.value
+
+        // 16 GB: budget 10 GB, so nothing more starts until the job ends.
+        let r2 = FakeRegistry(), h2 = FakeHost()
+        let small = Task { await pool(Self.org, memory: 16, registry: r2, host: h2).run() }
+        #expect(await eventually { await h2.machines.count == 1 })
+        await h2.machines[0].runJob()
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(await h2.machines.count == 1)
+        await h2.machines[0].finish()
+        #expect(await eventually { await h2.machines.count == 2 })
+        small.cancel(); await small.value
+    }
+
+    @Test func drainStopsIdleRunnersThatNoLongerFitButNeverABusyOne() async {
+        // Two environments on 16 GB: both idle runners start (idle VMs do not count), then one
+        // turns busy and the other no longer fits.
+        let envs = [environment("default"), environment("lean", isDefault: false)]
+        let registry = FakeRegistry(), host = FakeHost()
+        let task = Task { await pool(Self.org, envs, registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 2 })
+        let machines = await host.machines
+        let busy = machines[0], idle = machines[1]
+        busy.runJob()
+        #expect(await eventually { idle.stops >= 1 })
+        #expect(busy.stops == 0)
+        task.cancel(); await task.value
+    }
+
+    @Test func anIdleRunnerIsRecycledButABusyOneIsNot() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        await registry.setBusyOnGitHub(true)
+        let task = Task { await pool(Self.org, registry: registry, host: host, idleRecycle: 0).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let first = await host.machines[0]
+        first.listen()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(first.stops == 0)                     // GitHub says busy: left alone
+        await registry.setBusyOnGitHub(false)
+        #expect(await eventually { first.stops >= 1 })   // idle: replaced
+        #expect(await eventually { await host.machines.count >= 2 })
+        task.cancel(); await task.value
+    }
+
+    @Test func aGroupThatAllowsPublicRepositoriesRegistersNothing() async {
+        let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
+        await registry.setGroup(RunnerGroupFacts(id: 7, name: "Default", allowsPublicRepositories: true))
+        let task = Task { await pool(Self.org, registry: registry, host: host, collect: log).run() }
+        #expect(await eventually { log.problems.contains { $0.contains("allows public repositories") } })
+        #expect(await registry.registered.isEmpty)
+        task.cancel(); await task.value
+    }
+
+    @Test func aFailedStartRemovesTheRunnerAndShowsWhy() async {
+        let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
+        await host.setStartError(HomerunError.host("no kernel"))
+        let task = Task { await pool(Self.org, registry: registry, host: host, collect: log).run() }
+        #expect(await eventually { await registry.removed.contains(1) })
+        #expect(await eventually { log.problems.contains { $0.contains("no kernel") } })
+        task.cancel(); await task.value
+    }
+
+    @Test func theVariableFlipsOnlyOnceARunnerListensAndBackOnStop() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let task = Task { await pool(Self.org, registry: registry, host: host, fallback: FallbackVariable()).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        #expect(await registry.variables == ["ubuntu-24.04"])      // reconcile's reset only
+        await host.machines[0].listen()
+        #expect(await eventually { await registry.variables == ["ubuntu-24.04", "homerun"] })
+        task.cancel(); await task.value
+        #expect(await registry.variables == ["ubuntu-24.04", "homerun", "ubuntu-24.04"])
+        // Nothing is left registered or running after a clean stop.
+        #expect(await registry.removed.count == (await registry.registered.count))
+        #expect(await host.machines.allSatisfy { $0.stops >= 1 })
+    }
+
+    // MARK: On demand (repositories)
+
+    @Test func startsRunnersOnlyForQueuedJobsWhoseLabelsMatch() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let repo = RunnerTarget.repository(owner: "vdk", name: "app")
+        await registry.setQueued([
+            QueuedJob(id: 1, runID: 1, labels: ["ubuntu-latest"], target: repo),
+            QueuedJob(id: 2, runID: 1, labels: ["self-hosted", "macOS"], target: repo),
+            QueuedJob(id: 3, runID: 1, labels: ["self-hosted", "homerun"], target: repo),
+        ], at: repo)
+        let task = Task { await pool(.repositories(["vdk/app"]), registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.machines.count == 1)   // the same job is not dispatched twice
+        #expect(await registry.registered.first?.target == repo)
+        task.cancel(); await task.value
+    }
+
+    @Test func twoQueuedJobsOnA16GBMacRunOneAfterTheOther() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let repo = RunnerTarget.repository(owner: "vdk", name: "app")
+        let jobs = [QueuedJob(id: 1, runID: 1, labels: ["self-hosted", "homerun"], target: repo),
+                    QueuedJob(id: 2, runID: 1, labels: ["self-hosted", "homerun"], target: repo)]
+        await registry.setQueued(jobs, at: repo)
+        let task = Task { await pool(.repositories(["vdk/app"]), registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.machines.count == 1)
+        // The first runner took job 1 and finished; job 2 is still queued.
+        await registry.setQueued([jobs[1]], at: repo)
+        await host.machines[0].finish()
+        #expect(await eventually { await host.machines.count == 2 })
+        task.cancel(); await task.value
+    }
+
+    @Test func aPublicRepositoryIsRefusedUnlessOverridden() async {
+        let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
+        let repo = RunnerTarget.repository(owner: "vdk", name: "oss")
+        await registry.setRepository(RepositoryFacts(fullName: "vdk/oss", visibility: .public))
+        await registry.setQueued([QueuedJob(id: 1, runID: 1, labels: ["self-hosted"], target: repo)], at: repo)
+        let task = Task { await pool(.repositories(["vdk/oss"]), registry: registry, host: host, collect: log).run() }
+        #expect(await eventually { log.problems.contains { $0.contains("only serves private repositories") } })
+        #expect(await registry.registered.isEmpty)
+        task.cancel(); await task.value
+    }
+
+    @Test func statusShowsRunnersAndTheBudget() async {
+        let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
+        let p = pool(Self.org, registry: registry, host: host, collect: log)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await host.machines[0].runJob()
+        #expect(await eventually { await p.status.runners.first?.state == .busy })
+        let status = await p.status
+        #expect(status.serving)
+        #expect(status.budgetBytes == 10 * gib)
+        #expect(status.usedBytes == 8 * gib)
+        task.cancel(); await task.value
+        #expect(log.last?.serving == false)
+        #expect(log.last?.runners.isEmpty == true)
+    }
+}
+
+extension RunnerPoolTests {
+    @Test func drainStopsIdleRunnersLetsBusyOnesFinishThenReturns() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let envs = [environment("default"), environment("lean", memory: 2 * gib, isDefault: false)]
+        let p = pool(Self.org, envs, registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 2 })
+        let machines = await host.machines
+        let busy = machines.first { $0.environment == "default" }!, idle = machines.first { $0.environment == "lean" }!
+        busy.runJob()
+        #expect(await eventually { await p.status.runners.contains { $0.state == .busy } })
+        await p.drain()
+        #expect(await eventually { idle.stops >= 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(busy.stops == 0)
+        #expect(await host.machines.count == 2)   // nothing new starts
+        busy.finish()
+        await task.value                           // returns by itself
+        #expect(await registry.removed.count == 2)
+    }
+}

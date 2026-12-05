@@ -1,0 +1,419 @@
+import Foundation
+
+/// Keeps this Mac serving GitHub Actions jobs, one fresh VM per job.
+///
+/// - **Organisations (warm).** Each environment keeps one idle runner registered in the runner
+///   group. GitHub hands it a job directly, so nothing polls. When it turns busy, another idle one
+///   is started if the memory budget allows.
+/// - **Picked repositories (on demand).** Personal accounts have no runner groups, and a warm
+///   runner per repository would cost one idle VM each. So the pool polls the repositories for
+///   queued jobs and starts a runner for each job whose labels match.
+///
+/// **Budget.** A runner that is busy (or was started for a queued job) commits its VM's memory.
+/// A new runner starts only if it fits in the budget next to the committed ones. When a warm runner
+/// turns busy, idle runners that no longer fit are drained; that is safe because they are idle.
+///
+/// **Never touch a busy runner.** Idle runners are recycled after
+/// ``PoolConfiguration/idleRecycleSeconds``; if GitHub cannot be asked, the runner counts as busy.
+///
+/// Before every registration the safety gate reads the repository or runner group again, so a
+/// change on GitHub (a repository made public) stops serving it.
+public actor RunnerPool {
+    public typealias Sleep = @Sendable (Duration) async throws -> Void
+
+    private let configuration: PoolConfiguration
+    private let registry: any RunnerRegistry
+    private let host: any VirtualMachineHost
+    private let budget: MemoryBudget
+    private let machineID: String
+    private let sleep: Sleep
+    private let log: @Sendable (String) -> Void
+    private let onStatus: @Sendable (RunnerPoolStatus) -> Void
+
+    private var live: [String: LiveRunner] = [:]
+    /// Queued job id → the runner started for it.
+    private var dispatchedJobs: [Int: String] = [:]
+    private var supervisors: [String: Task<Void, Never>] = [:]
+    private var serving = false
+    private var draining = false
+    private var variableSet = false
+    private var problem: String?
+    private var warnings: [String: String] = [:]
+    private var changeWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private struct LiveRunner {
+        var runner: JITRunner
+        var environment: RunnerEnvironment
+        var machine: (any RunningMachine)?
+        var state: RunnerState
+        /// Counts against the budget: busy, or started for a specific queued job.
+        var committed: Bool
+        var warm: Bool
+        let startedAt: Date
+    }
+
+    /// - Parameters:
+    ///   - machineID: Short, stable id for this Mac and user; part of every runner name.
+    ///   - sleep: Injected so tests do not wait. Must throw on cancellation, as `Task.sleep` does.
+    ///   - log: Short human-readable lines. Never receives a credential.
+    ///   - onStatus: A snapshot each time something changes, from the pool's isolation.
+    public init(configuration: PoolConfiguration, registry: any RunnerRegistry, host: any VirtualMachineHost,
+                budget: MemoryBudget, machineID: String,
+                sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+                log: @escaping @Sendable (String) -> Void = { _ in },
+                onStatus: @escaping @Sendable (RunnerPoolStatus) -> Void = { _ in }) {
+        self.configuration = configuration
+        self.registry = registry
+        self.host = host
+        self.budget = budget
+        self.machineID = machineID
+        self.sleep = sleep
+        self.log = log
+        self.onStatus = onStatus
+    }
+
+    public var status: RunnerPoolStatus {
+        RunnerPoolStatus(
+            serving: serving,
+            runners: live.values.sorted { $0.startedAt < $1.startedAt }.map {
+                RunnerSnapshot(name: $0.runner.name, environment: $0.environment.name,
+                               target: $0.runner.target.description, state: $0.state,
+                               memoryBytes: $0.environment.memoryBytes, startedAt: $0.startedAt)
+            },
+            budgetBytes: budget.budgetBytes, usedBytes: committedBytes, problem: problem,
+            warnings: warnings.keys.sorted().compactMap { warnings[$0] })
+    }
+
+    /// Adds, replaces or (with nil) clears a warning shown in the status.
+    public func setWarning(_ key: String, _ text: String?) {
+        warnings[key] = text
+        publish()
+    }
+
+    /// Stops taking new jobs: idle runners are stopped, busy ones finish their job, then ``run()``
+    /// returns. Cancelling the task that runs the pool instead stops busy runners too.
+    public func drain() {
+        guard serving, !draining else { return }
+        draining = true
+        log("draining: no new jobs; running jobs finish")
+        stopIdle()
+        publish()
+    }
+
+    private func stopIdle() {
+        for entry in live.values where entry.state == .starting || entry.state == .waiting {
+            live[entry.runner.name]?.state = .stopping
+            if let machine = entry.machine { Task { await machine.stop() } }
+        }
+    }
+
+    /// Reconciles, then serves until the surrounding task is cancelled or ``drain()`` finishes. Then stops every VM,
+    /// removes the runners and restores the fallback variable. Never throws.
+    public func run() async {
+        let report = await Reconciler(registry: registry, host: host, machineID: machineID,
+                                      scope: configuration.scope,
+                                      fallbackVariable: configuration.fallbackVariable).run()
+        if !report.removedRunners.isEmpty { log("reconcile: removed \(report.removedRunners.count) orphaned runner(s)") }
+        if report.removedLeftovers > 0 { log("reconcile: removed \(report.removedLeftovers) leftover VM(s)") }
+        report.problems.forEach { log("reconcile: \($0)") }
+        if !report.foreignRunners.isEmpty {
+            setWarning("foreign", "Other Homerun runners are registered here (\(report.foreignRunners.joined(separator: ", "))): another Mac or macOS user serves the same place.")
+        }
+
+        guard !configuration.environments.isEmpty else {
+            problem = "No environment is set up."
+            publish()
+            return
+        }
+        serving = true
+        publish()
+
+        await withTaskGroup(of: Void.self) { group in
+            if configuration.scope.isOrganization {
+                for environment in configuration.environments {
+                    group.addTask { await self.keepWarm(environment) }
+                }
+            } else {
+                group.addTask { await self.pollQueuedJobs() }
+            }
+        }
+
+        serving = false
+        // Cancelled: stop every VM. Draining: busy runners finish their job. Either way, wait
+        // until each runner is removed.
+        if draining && !Task.isCancelled { stopIdle() } else { supervisors.values.forEach { $0.cancel() } }
+        while !live.isEmpty { await waitForChange(ignoringCancellation: true) }
+        if variableSet, let variable = configuration.fallbackVariable {
+            let targets = configuration.scope.targets
+            let registry = registry
+            // Detached: a cancelled task's network calls fail at once and the variable would stay.
+            await Task.detached {
+                for target in targets {
+                    try? await registry.setVariable(at: target, name: variable.name, value: variable.fallbackValue)
+                }
+            }.value
+        }
+        publish()
+    }
+
+    // MARK: Warm runners (organisations)
+
+    private func keepWarm(_ environment: RunnerEnvironment) async {
+        guard case let .organization(org, _) = configuration.scope else { return }
+        var failures = 0
+        while !Task.isCancelled && !draining {
+            // One idle runner per environment, and only while a busy one would still fit.
+            while !Task.isCancelled && !draining && (hasIdle(environment) || !fits(environment)) { await waitForChange() }
+            if Task.isCancelled || draining { return }
+            do {
+                try await launch(environment, at: .organization(org), committed: false, warm: true)
+                failures = 0
+                clearProblem()
+            } catch {
+                guard !Task.isCancelled else { return }
+                failures += 1
+                await backOff(after: failures, error)
+            }
+        }
+    }
+
+    // MARK: On demand (picked repositories)
+
+    private func pollQueuedJobs() async {
+        var failures = 0
+        while !Task.isCancelled && !draining {
+            do {
+                var stillQueued: Set<Int> = []
+                for target in configuration.scope.targets {
+                    let jobs = try await registry.queuedJobs(at: target)
+                    stillQueued.formUnion(jobs.map(\.id))
+                    for job in jobs where !dispatchedJobs.keys.contains(job.id) && !draining {
+                        guard let environment = LabelPolicy.environment(
+                            for: job, in: configuration.environments, extra: configuration.extraLabels) else { continue }
+                        guard fits(environment) else { continue }   // the next poll tries again
+                        log("job \(job.id) queued at \(target): starting a \(environment.name) runner")
+                        dispatchedJobs[job.id] = try await launch(environment, at: target, committed: true, warm: false)
+                    }
+                }
+                // Forget jobs that are no longer queued, and jobs whose runner is gone (it took
+                // another job), so those are tried again while they are still queued.
+                dispatchedJobs = dispatchedJobs.filter { stillQueued.contains($0.key) && live[$0.value] != nil }
+                failures = 0
+                clearProblem()
+                try await sleep(.seconds(configuration.pollSeconds))
+            } catch {
+                guard !Task.isCancelled else { return }
+                failures += 1
+                await backOff(after: failures, error)
+            }
+        }
+    }
+
+    // MARK: One runner, one VM, one job
+
+    /// Registers a runner and starts its VM. Returns the runner's name once the VM runs; a
+    /// supervisor task then waits for it to exit and removes the runner.
+    @discardableResult
+    private func launch(_ environment: RunnerEnvironment, at target: RunnerTarget,
+                        committed: Bool, warm: Bool) async throws -> String {
+        try await checkGate(target)
+        // Before registering: a runner registered for a VM that cannot start would look idle on
+        // GitHub and be offered jobs it can never run.
+        try await host.prepare(environment)
+        let labels = LabelPolicy.labels(for: environment, extra: configuration.extraLabels)
+        try LabelPolicy.validate(labels, os: environment.os, arch: environment.arch)
+        let name = RunnerName.make(machineID: machineID)
+        let runner = try await registry.registerJITRunner(
+            at: target, name: name, labels: labels, runnerGroupID: configuration.scope.runnerGroupID)
+        live[name] = LiveRunner(runner: runner, environment: environment, machine: nil, state: .starting,
+                                committed: committed, warm: warm, startedAt: Date())
+        publish()
+
+        let machine: any RunningMachine
+        do {
+            machine = try await host.start(name: name, environment: environment,
+                                           jitConfig: runner.encodedConfiguration) { [weak self] event in
+                Task { await self?.handle(event, runner: name) }
+            }
+        } catch {
+            live[name] = nil
+            let registry = registry
+            await Task.detached { try? await registry.remove(at: target, runnerID: runner.id) }.value
+            publish()
+            throw error
+        }
+        live[name]?.machine = machine
+        log("\(name): VM started (\(environment.name), \(target))")
+        supervisors[name] = Task { await self.supervise(name, runner: runner, machine: machine, warm: warm) }
+        publish()
+        return name
+    }
+
+    private func supervise(_ name: String, runner: JITRunner, machine: any RunningMachine, warm: Bool) async {
+        let target = runner.target
+
+        await withTaskCancellationHandler {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await machine.waitUntilExit() }
+                if warm { group.addTask { await self.recycleWhenIdle(name) } }
+                // The first to finish ends the other: an exit ends the timer, a recycle stops the
+                // machine, which ends the wait.
+                await group.next()
+                group.cancelAll()
+            }
+        } onCancel: {
+            Task { await machine.stop() }
+        }
+
+        live[name]?.state = .stopping
+        publish()
+        // Detached: when the agent stops, this task is cancelled, and a cancelled task's network
+        // calls fail at once, which would leave runners registered.
+        let registry = registry
+        await Task.detached {
+            await machine.stop()
+            try? await registry.remove(at: target, runnerID: runner.id)
+        }.value
+        live[name] = nil
+        supervisors[name] = nil
+        log("\(name): finished")
+        publish()
+    }
+
+    private func handle(_ event: MachineEvent, runner name: String) async {
+        guard live[name] != nil else { return }
+        switch event {
+        case .listening:
+            if live[name]?.state == .starting { live[name]?.state = .waiting }
+            await announceServing()
+        case let .jobStarted(job):
+            live[name]?.state = .busy
+            live[name]?.committed = true
+            log("\(name): running job \(job)")
+            drainIdleThatNoLongerFit()
+        case let .jobFinished(result):
+            log("\(name): job finished, \(result)")
+        }
+        publish()
+    }
+
+    /// Stops idle runners, newest first, while busy runners plus them exceed the budget.
+    private func drainIdleThatNoLongerFit() {
+        let idle = live.values.filter { !$0.committed && $0.state != .stopping }
+            .sorted { $0.startedAt > $1.startedAt }
+        var used = committedBytes
+        for runner in idle.reversed() {   // oldest first keeps its place
+            if budget.fits(runner.environment.memoryBytes, alreadyUsed: used) {
+                used += runner.environment.memoryBytes
+            } else if let machine = runner.machine {
+                log("\(runner.runner.name): idle and no longer fits the memory budget, draining")
+                live[runner.runner.name]?.state = .stopping
+                Task { await machine.stop() }
+            }
+        }
+    }
+
+    private func recycleWhenIdle(_ name: String) async {
+        while !Task.isCancelled {
+            do { try await sleep(.seconds(configuration.idleRecycleSeconds)) } catch { return }
+            guard let entry = live[name], entry.state == .waiting else { continue }
+            // Ask GitHub too; if it cannot be asked, assume busy: killing a job is the worse mistake.
+            let busy = (try? await registry.runner(at: entry.runner.target, id: entry.runner.id))
+                .map { $0?.busy ?? false } ?? true
+            if !busy, live[name]?.state == .waiting {
+                log("\(name): idle for \(configuration.idleRecycleSeconds) s, replacing")
+                await entry.machine?.stop()
+                return
+            }
+        }
+    }
+
+    // MARK: Gates, budget, variable
+
+    private func checkGate(_ target: RunnerTarget) async throws {
+        let decision: SafetyGate.Decision
+        switch (target, configuration.scope) {
+        case let (.organization(org), .organization(_, groupID)):
+            decision = SafetyGate.decide(group: try await registry.runnerGroup(organization: org, id: groupID))
+        case let (.repository(owner, name), _):
+            let override = configuration.publicRepositoryOverrides.contains { $0.lowercased() == "\(owner)/\(name)".lowercased() }
+            decision = SafetyGate.decide(repository: try await registry.repository(owner: owner, name: name),
+                                         override: override)
+        default:
+            throw HomerunError.invalidConfiguration("\(target) does not match the scope")
+        }
+        switch decision {
+        case .allow: warnings["gate:\(target)"] = nil
+        case let .warn(text): warnings["gate:\(target)"] = text
+        case let .refuse(text): throw HomerunError.refused(text)
+        }
+    }
+
+    private var committedBytes: UInt64 {
+        live.values.filter(\.committed).reduce(0) { $0 + $1.environment.memoryBytes }
+    }
+
+    private func fits(_ environment: RunnerEnvironment) -> Bool {
+        budget.fits(environment.memoryBytes, alreadyUsed: committedBytes)
+    }
+
+    private func hasIdle(_ environment: RunnerEnvironment) -> Bool {
+        live.values.contains { $0.warm && !$0.committed && $0.state != .stopping && $0.environment.name == environment.name }
+    }
+
+    /// The variable flips to the serving value once a runner is actually listening, not when the
+    /// agent starts, so it never points at a Mac that cannot take the job.
+    private func announceServing() async {
+        guard !variableSet, let variable = configuration.fallbackVariable else { return }
+        variableSet = true
+        for target in configuration.scope.targets {
+            do { try await registry.setVariable(at: target, name: variable.name, value: variable.servingValue) } catch {
+                log("could not set \(variable.name) at \(target): \(error)")
+            }
+        }
+    }
+
+    private func backOff(after failures: Int, _ error: any Error) async {
+        problem = "\(error)"
+        publish()
+        // 5 s doubling to 5 min: a bad token or a refused gate is not retried in a tight loop, and
+        // recovers without anyone restarting the agent.
+        let delay = min(300, 5 * (1 << min(failures - 1, 6)))
+        log("\(error); retrying in \(delay) s")
+        try? await sleep(.seconds(delay))
+    }
+
+    private func clearProblem() {
+        guard problem != nil else { return }
+        problem = nil
+        publish()
+    }
+
+    private func publish() {
+        onStatus(status)
+        let waiters = changeWaiters
+        changeWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+
+    /// Suspends until the next change. Cancellation wakes it, unless told to ignore it.
+    private func waitForChange(ignoringCancellation: Bool = false) async {
+        if ignoringCancellation {
+            await withCheckedContinuation { changeWaiters.append($0) }
+            return
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { changeWaiters.append(continuation) }
+            }
+        } onCancel: {
+            Task { await self.wakeAll() }
+        }
+    }
+
+    private func wakeAll() {
+        let waiters = changeWaiters
+        changeWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+}

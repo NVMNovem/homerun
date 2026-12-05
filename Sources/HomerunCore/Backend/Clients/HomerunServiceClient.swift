@@ -1,0 +1,129 @@
+import Foundation
+
+/// ``RunnerRegistry`` through the owner's self-hosted Homerun service (NVMNovem/homerun-service).
+/// The Mac holds only a session from GitHub's device flow; the service holds the GitHub App's key,
+/// checks that the signed-in user administers the org or repository, and returns one-job configs,
+/// never an installation token.
+///
+/// The service's API is specified in `Docs/ServiceAPI.md`. It is provisional until milestone M1.7
+/// builds the service; this client and its tests pin the contract from the Mac's side.
+public struct HomerunServiceClient: RunnerRegistry {
+    private let baseURL: URL
+    private let session: @Sendable () async throws -> Redacted<String>
+    private let transport: any HTTPTransport
+
+    public init(baseURL: URL, session: @escaping @Sendable () async throws -> Redacted<String>,
+                transport: any HTTPTransport = URLSessionTransport()) {
+        self.baseURL = baseURL
+        self.session = session
+        self.transport = transport
+    }
+
+    struct TargetBody: Codable, Equatable {
+        var owner: String
+        var repository: String?
+        init(_ target: RunnerTarget) {
+            switch target {
+            case let .organization(org): owner = org; repository = nil
+            case let .repository(o, r): owner = o; repository = r
+            }
+        }
+        var query: String { "owner=\(owner)" + (repository.map { "&repository=\($0)" } ?? "") }
+    }
+
+    public func registerJITRunner(at target: RunnerTarget, name: String, labels: [String],
+                                  runnerGroupID: Int) async throws -> JITRunner {
+        struct Body: Encodable { let target: TargetBody; let name: String; let labels: [String]; let runner_group_id: Int }
+        struct Reply: Decodable { let runner_id: Int; let encoded_jit_config: String }
+        let reply: Reply = try await call("POST", "/v1/runners/jitconfig",
+                                          body: Body(target: TargetBody(target), name: name, labels: labels,
+                                                     runner_group_id: runnerGroupID), expect: [201])
+        return JITRunner(id: reply.runner_id, name: name, target: target,
+                         encodedConfiguration: Redacted(reply.encoded_jit_config))
+    }
+
+    public func runner(at target: RunnerTarget, id: Int) async throws -> RegisteredRunner? {
+        let response = try await raw("GET", "/v1/runners/\(id)?\(TargetBody(target).query)")
+        if response.status == 404 { return nil }
+        return try decode(response, expect: [200])
+    }
+
+    public func runners(at target: RunnerTarget) async throws -> [RegisteredRunner] {
+        struct Reply: Decodable { let runners: [RegisteredRunner] }
+        let reply: Reply = try await call("GET", "/v1/runners?\(TargetBody(target).query)", expect: [200])
+        return reply.runners
+    }
+
+    public func remove(at target: RunnerTarget, runnerID: Int) async throws {
+        try check(try await raw("DELETE", "/v1/runners/\(runnerID)?\(TargetBody(target).query)"), expect: [204, 404])
+    }
+
+    public func setVariable(at target: RunnerTarget, name: String, value: String) async throws {
+        struct Body: Encodable { let target: TargetBody; let value: String }
+        try check(try await raw("PUT", "/v1/variables/\(name)", body: Body(target: TargetBody(target), value: value)),
+                  expect: [204])
+    }
+
+    public func repository(owner: String, name: String) async throws -> RepositoryFacts {
+        struct Reply: Decodable { let full_name: String; let visibility: String; let fork_pull_request_workflows: Bool? }
+        let reply: Reply = try await call("GET", "/v1/repositories/\(owner)/\(name)", expect: [200])
+        guard let visibility = RepositoryFacts.Visibility(rawValue: reply.visibility) else {
+            throw HomerunError.malformedResponse("visibility \(reply.visibility)")
+        }
+        return RepositoryFacts(fullName: reply.full_name, visibility: visibility,
+                               forkPullRequestWorkflows: reply.fork_pull_request_workflows)
+    }
+
+    public func runnerGroup(organization: String, id: Int) async throws -> RunnerGroupFacts {
+        struct Reply: Decodable { let id: Int; let name: String; let allows_public_repositories: Bool }
+        let reply: Reply = try await call("GET", "/v1/orgs/\(organization)/runner-groups/\(id)", expect: [200])
+        return RunnerGroupFacts(id: reply.id, name: reply.name, allowsPublicRepositories: reply.allows_public_repositories)
+    }
+
+    /// Until the service pushes `workflow_job` events over its WebSocket (M1.7), it answers the
+    /// same question from its webhook inbox.
+    public func queuedJobs(at target: RunnerTarget) async throws -> [QueuedJob] {
+        guard case .repository = target else { return [] }
+        struct Reply: Decodable {
+            struct Job: Decodable { let id: Int; let run_id: Int; let labels: [String] }
+            let jobs: [Job]
+        }
+        let reply: Reply = try await call("GET", "/v1/queued-jobs?\(TargetBody(target).query)", expect: [200])
+        return reply.jobs.map { QueuedJob(id: $0.id, runID: $0.run_id, labels: $0.labels, target: target) }
+    }
+
+    // MARK: Plumbing
+
+    private func call<Reply: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil,
+                                        expect: Set<Int>) async throws -> Reply {
+        try decode(try await raw(method, path, body: body), expect: expect)
+    }
+
+    private func decode<Reply: Decodable>(_ response: HTTPResponse, expect: Set<Int>) throws -> Reply {
+        try check(response, expect: expect)
+        do { return try JSONDecoder().decode(Reply.self, from: response.body) } catch {
+            throw HomerunError.malformedResponse("\(Reply.self)")
+        }
+    }
+
+    private func check(_ response: HTTPResponse, expect: Set<Int>) throws {
+        guard !expect.contains(response.status) else { return }
+        if response.status == 401 { throw HomerunError.refused("The Homerun service refused this Mac's sign-in. Sign in again with `homerun setup --service`.") }
+        if response.status == 403 { throw HomerunError.refused("The Homerun service says you are not an admin there: \(GitHubClient.excerpt(response.body))") }
+        throw HomerunError.unexpectedStatus(response.status, GitHubClient.excerpt(response.body))
+    }
+
+    private func raw(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws -> HTTPResponse {
+        guard let url = URL(string: baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
+            throw HomerunError.malformedResponse(path)
+        }
+        var headers = ["Authorization": "Bearer \(try await session().value)", "Accept": "application/json",
+                       "User-Agent": GitHubClient.userAgent]
+        var data: Data?
+        if let body {
+            data = try JSONEncoder().encode(body)
+            headers["Content-Type"] = "application/json"
+        }
+        return try await transport.send(HTTPRequest(method: method, url: url, headers: headers, body: data))
+    }
+}

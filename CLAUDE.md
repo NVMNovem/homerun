@@ -1,0 +1,21 @@
+# CLAUDE.md — homerun
+
+Homerun: self-hosted GitHub Actions runners on Apple silicon Macs, one fresh VM per job. Open source
+(Apache-2.0), published by Novem. Follow the `novem-architecture` skill (NVMNovem/skills): Backend/
+and Frontend/ per module, plural role folders, files named after their primary type, tests mirroring
+the source tree as `<Module>Tests`.
+
+## Rules that are load-bearing
+
+- **Credentials never leak.** The token, service session and JIT config are `Redacted`; never log,
+  print, commit them or put them on a command line or in a file. The JIT config reaches `homerun-vm`
+  over stdin only.
+- **One job per VM**, never reused. Never touch a busy runner; if busy state cannot be read, assume busy.
+- **Private repositories only** unless the person overrides one with a typed confirmation. Runner
+  groups that allow public repositories are refused.
+- **Every registration** goes through `LabelPolicy` (self-hosted, OS, arch, homerun).
+- **Only homerund** registers runners or starts VMs; the CLI and app ask it over XPC.
+- **Cleanup runs detached** from the cancelled task, or its network calls fail and runners leak.
+- **HomerunCore and HomerunCLI stay Foundation-only** (plus ArgumentParser), so their tests run on Linux.
+- **No `Manager` suffix** on core types. No Docker. No crash upload.
+- Containerization is pinned exactly (its API is only stable within a minor version).

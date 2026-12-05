@@ -1,0 +1,38 @@
+import Foundation
+import HomerunCore
+
+/// The seams commands use, set once by the `homerun` executable (or by a test).
+public struct CLIEnvironment: Sendable {
+    public var connection: any AgentConnection
+    public var service: any AgentService
+    public var output: any OutputSink
+    public var secrets: any SecretReader
+    public var fileExists: @Sendable (String) -> Bool
+    /// Facts the CLI gathers itself, for `homerun doctor` when the agent cannot be asked.
+    public var localFacts: @Sendable () -> SystemFacts
+
+    public init(connection: any AgentConnection, service: any AgentService, output: any OutputSink = StandardOutput(),
+                secrets: any SecretReader = TerminalSecretReader(),
+                fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                localFacts: @escaping @Sendable () -> SystemFacts = { SystemFacts(agentReachable: false) }) {
+        self.connection = connection
+        self.service = service
+        self.output = output
+        self.secrets = secrets
+        self.fileExists = fileExists
+        self.localFacts = localFacts
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _current: CLIEnvironment?
+
+    public static var current: CLIEnvironment {
+        get {
+            lock.withLock {
+                guard let env = _current else { fatalError("CLIEnvironment.current is not set") }
+                return env
+            }
+        }
+        set { lock.withLock { _current = newValue } }
+    }
+}
