@@ -27,4 +27,8 @@ jobs:
       - name: CLI smoke test (async subcommands run)
         run: |
           .build/Homerun.app/Contents/MacOS/homerun --help
-          .build/Homerun.app/Contents/MacOS/homerun doctor || test $? -eq 1
+          set +e
+          out=$(.build/Homerun.app/Contents/MacOS/homerun doctor 2>&1); code=$?
+          echo "$out"
+          # The agent is not running on CI: doctor must run its checks and fail on "Agent".
+          test $code -eq 1 && echo "$out" | grep -q "FAIL  Agent"
