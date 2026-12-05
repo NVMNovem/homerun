@@ -1,0 +1,13 @@
+.build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+.DS_Store
+# Never commit secrets: env files, keys, JIT configs.
+*.env
+.env*
+*.pem
+*.p8
+*.p12
+*.jit
+jit-*
