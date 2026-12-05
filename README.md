@@ -1,5 +1,62 @@
 # Homerun
 
-Self-hosted GitHub Actions runners on your Apple silicon Mac, one fresh VM per job.
+Self-hosted GitHub Actions runners on your Apple silicon Mac. Every job gets a fresh Linux VM
+(Apple's [Containerization](https://github.com/apple/containerization) package, in process), which is
+thrown away after the job. No Docker, no hosted service: you connect your own GitHub App through a
+self-hosted Homerun service, or a fine-grained token on the Mac.
+
+**Status: Phase 1 (core, agent and CLI; Linux jobs).** No app yet; that is Phase 2. Not released.
+Requires an Apple silicon Mac on macOS 26.
+
+## How it works
+
+- **homerund**, a per-user launch agent, is the only process that registers runners or starts VMs.
+  The CLI (and later the app) talks to it over XPC.
+- **homerun-vm** runs one job's VM per process, so a crashing VM only takes down its own job. The
+  JIT runner config reaches it over stdin and the VM's process environment: never a command line,
+  never a file.
+- **Organisations** keep one warm runner per environment in a runner group limited to private
+  repositories. **Personal accounts** pick repositories; Homerun polls them for queued jobs (about
+  every 20 s) and starts a runner per matching job.
+- A **memory budget** (installed memory minus the larger of 6 GB and 25 %) decides how many jobs run
+  at once. A 16 GB Mac runs one 8 GB job at a time.
+- **Public repositories are refused** by default, and a runner group that allows them stops serving.
+
+Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:
+
+```yaml
+jobs:
+  build:
+    runs-on: [self-hosted, homerun]
+```
+
+## Try it (Phase 1)
+
+```sh
+Scripts/make-bundle.sh
+alias homerun=.build/Homerun.app/Contents/MacOS/homerun
+homerun setup --repo you/private-repo --image ~/path/to/golden.ext4
+homerun token set        # reads the token without echo; it goes to the Keychain
+homerun start
+homerun status
+```
+
+The kernel and the runner image are not built by Homerun yet; see
+[Docs/ManualTests/README.md](Docs/ManualTests/README.md).
+
+## Layout
+
+| Module | Builds on | What |
+|---|---|---|
+| `HomerunCore` | macOS, Linux | Pool and scheduling, GitHub client (token and service), labels, safety gates, memory budget, agent logic, helper process host |
+| `HomerunCLI` | macOS, Linux | `homerun` commands over an `AgentConnection` seam |
+| `HomerunMac` | macOS | Containerization VM, Keychain, XPC, SMAppService, system facts |
+| `homerund`, `homerun-vm`, `homerun` | macOS | The agent, the VM helper, the CLI |
+
+```sh
+swift test   # on Linux: HomerunCore and HomerunCLI; on a Mac: everything
+```
+
+## Licence
 
 Apache-2.0. See [LICENSE](LICENSE).

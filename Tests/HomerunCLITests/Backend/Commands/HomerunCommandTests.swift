@@ -1,0 +1,146 @@
+import ArgumentParser
+import Foundation
+import HomerunCore
+import Testing
+@testable import HomerunCLI
+
+/// One serialized suite: commands read the process-wide `CLIEnvironment.current`.
+@Suite(.serialized) struct HomerunCommandTests {
+    let agent = FakeAgent(), service = FakeService(), output = BufferOutput()
+
+    func run(_ args: [String], secret: String? = nil, files: Set<String> = ["/img/default.ext4"]) async throws {
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output,
+                                                secrets: FixedSecret(value: secret), fileExists: { files.contains($0) })
+        var command = try HomerunCommand.parseAsRoot(args)
+        if var async = command as? AsyncParsableCommand { try await async.run() } else { try command.run() }
+    }
+
+    // MARK: Parsing
+
+    @Test func setupNeedsExactlyOneScope() {
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--image", "/i"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--org", "o", "--image", "/i"]) }
+        #expect(throws: (any Error).self) {
+            try HomerunCommand.parseAsRoot(["setup", "--org", "o", "--runner-group", "3", "--repo", "a/b", "--image", "/i"])
+        }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--repo", "noslash", "--image", "/i"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--repo", "a/b", "--image", "/i", "--cpus", "0"]) }
+        #expect((try? HomerunCommand.parseAsRoot(["setup", "--repo", "a/b", "--repo", "a/c", "--image", "/i"])) != nil)
+    }
+
+    @Test func theTokenIsNeverACommandLineArgument() {
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["token", "set", "github_pat_X"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["token", "set", "--token", "github_pat_X"]) }
+    }
+
+    @Test func everyCommandParses() throws {
+        for args in [["status"], ["status", "--json"], ["start"], ["stop"], ["stop", "--now"], ["doctor"],
+                     ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["token", "set"]] {
+            _ = try HomerunCommand.parseAsRoot(args)
+        }
+    }
+
+    // MARK: Running
+
+    @Test func setupForRepositoriesStoresTheConfigurationAndRegistersTheAgent() async throws {
+        await agent.setFacts(SystemFacts(memoryBytes: 16 * .gibibyte, credential: .none))
+        try await run(["setup", "--repo", "vdk/app", "--image", "/img/default.ext4", "--label", "gpu"])
+        let stored = try #require(await agent.stored)
+        #expect(stored.scope == .repositories(["vdk/app"]))
+        #expect(stored.environments.first?.memoryBytes == 8 * .gibibyte)
+        #expect(stored.extraLabels == ["gpu"])
+        #expect(service.registrations == 1)
+        #expect(await agent.started == 0)   // no token yet
+        #expect(output.text.contains("homerun token set"))
+    }
+
+    @Test func setupForAnOrganisationStartsWhenATokenExists() async throws {
+        await agent.setFacts(SystemFacts(memoryBytes: 32 * .gibibyte, credential: .token))
+        try await run(["setup", "--org", "NVMNovem", "--runner-group", "3", "--image", "/img/default.ext4", "--routing-variable"])
+        let stored = try #require(await agent.stored)
+        #expect(stored.scope == .organization(name: "NVMNovem", runnerGroupID: 3))
+        #expect(stored.fallbackVariable == FallbackVariable())
+        #expect(await agent.started == 1)
+    }
+
+    @Test func setupRefusesAMissingImageOrAVMThatDoesNotFit() async {
+        await #expect(throws: ExitCode.failure) { try await run(["setup", "--repo", "a/b", "--image", "/nope.ext4"]) }
+        await agent.setFacts(SystemFacts(memoryBytes: 16 * .gibibyte))
+        await #expect(throws: ExitCode.failure) {
+            try await run(["setup", "--repo", "a/b", "--image", "/img/default.ext4", "--memory-gb", "12"])
+        }
+        #expect(await agent.stored == nil)
+    }
+
+    @Test func tokenSetHandsTheTokenToTheAgentOnly() async throws {
+        try await run(["token", "set"], secret: " github_pat_ABC123 \n")
+        #expect(await agent.tokens == ["github_pat_ABC123"])
+        #expect(!output.text.contains("ABC123"))
+        await #expect(throws: ExitCode.failure) { try await run(["token", "set"], secret: "hunter2") }
+        await #expect(throws: ExitCode.failure) { try await run(["token", "set"], secret: nil) }
+    }
+
+    @Test func statusRendersRunnersProblemsAndWarnings() async throws {
+        let started = Date().addingTimeInterval(-300)
+        await agent.setStatus(RunnerPoolStatus(
+            serving: true,
+            runners: [RunnerSnapshot(name: "homerun-a-1", environment: "default", target: "vdk/app", state: .busy,
+                                     memoryBytes: 8 * .gibibyte, startedAt: started)],
+            budgetBytes: 10 * .gibibyte, usedBytes: 8 * .gibibyte, problem: nil,
+            warnings: ["The GitHub token expires in 3 days."]))
+        try await run(["status"])
+        #expect(output.lines.first == "Serving. 1 of 1 runner(s) busy.")
+        #expect(output.text.contains("Memory: 8 GB of 10 GB"))
+        #expect(output.text.contains("Warning: The GitHub token expires in 3 days."))
+        #expect(output.text.contains("homerun-a-1  busy  default  vdk/app  5 min"))
+    }
+
+    @Test func statusJSONDecodes() async throws {
+        await agent.setStatus(RunnerPoolStatus(serving: true, budgetBytes: 1))
+        try await run(["status", "--json"])
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(RunnerPoolStatus.self, from: Data(output.text.utf8))
+        #expect(decoded.serving && decoded.budgetBytes == 1)
+    }
+
+    @Test func anUnreachableAgentPointsAtDoctor() async {
+        await agent.setReachable(false)
+        await #expect(throws: ExitCode.failure) { try await run(["status"]) }
+        #expect(output.errors.first?.contains("homerun doctor") == true)
+    }
+
+    @Test func doctorFailsWhenAnythingFails() async throws {
+        await agent.setFacts(SystemFacts(credential: .token))
+        try await run(["doctor"])
+        #expect(output.lines.allSatisfy { $0.hasPrefix("ok") })
+        await agent.setFacts(SystemFacts(freeDiskBytes: 1 * .gibibyte, credential: .token))
+        await #expect(throws: ExitCode.failure) { try await run(["doctor"]) }
+        #expect(output.text.contains("FAIL  Disk"))
+    }
+
+    @Test func stopDrainsUnlessNow() async throws {
+        try await run(["stop"])
+        try await run(["stop", "--now"])
+        #expect(await agent.stops == [true, false])
+    }
+
+    @Test func environmentsAreListed() async throws {
+        await agent.setFacts(SystemFacts(environments: ["default": false]))
+        try await run(["setup", "--repo", "a/b", "--image", "/img/default.ext4"])
+        try await run(["environments"])
+        #expect(output.text.contains("default (default)  Linux ARM64  4 CPUs, 8 GB  label homerun-default  (image missing)"))
+    }
+}
+
+extension HomerunCommandTests {
+    @Test func doctorUsesLocalFactsWhenTheAgentIsDown() async {
+        await agent.setReachable(false)
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output,
+                                                localFacts: { SystemFacts(kernelPresent: false) })
+        var command = try! HomerunCommand.parseAsRoot(["doctor"]) as! AsyncParsableCommand
+        await #expect(throws: ExitCode.failure) { try await command.run() }
+        #expect(output.text.contains("FAIL  Agent"))
+        #expect(output.text.contains("FAIL  Kernel"))
+    }
+}

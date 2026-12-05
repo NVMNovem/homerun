@@ -1,0 +1,34 @@
+import Foundation
+import Testing
+@testable import HomerunCore
+
+@Suite struct DoctorTests {
+    func outcome(_ name: String, _ facts: SystemFacts, now: Date = Date()) -> DoctorCheck.Outcome? {
+        Doctor.check(facts, now: now).first { $0.name == name }?.outcome
+    }
+
+    @Test func aHealthyMacPassesEverything() {
+        #expect(Doctor.check(SystemFacts()).allSatisfy { $0.outcome == .ok })
+    }
+
+    @Test func eachProblemIsNamed() {
+        #expect(outcome("Mac", SystemFacts(macOSMajorVersion: 15)) == .failure)
+        #expect(outcome("Mac", SystemFacts(isAppleSilicon: false)) == .failure)
+        #expect(outcome("Memory", SystemFacts(memoryBytes: 8 * gib)) == .failure)
+        #expect(outcome("Disk", SystemFacts(freeDiskBytes: 10 * gib)) == .failure)
+        #expect(outcome("Kernel", SystemFacts(kernelPresent: false)) == .failure)
+        #expect(outcome("Environment lean", SystemFacts(environments: ["lean": false])) == .failure)
+        #expect(outcome("Environments", SystemFacts(environments: [:])) == .failure)
+        #expect(outcome("GitHub access", SystemFacts(credential: .none)) == .failure)
+        #expect(outcome("Agent", SystemFacts(agentReachable: false)) == .failure)
+        #expect(outcome("Power", SystemFacts(onBattery: true)) == .warning)
+        #expect(outcome("Configuration", SystemFacts(configurationProblem: "bad")) == .failure)
+    }
+
+    @Test func anExpiringTokenWarnsAndAnExpiredOneFails() {
+        let now = Date()
+        #expect(outcome("GitHub access", SystemFacts(tokenExpiresAt: now.addingTimeInterval(5 * 86_400)), now: now) == .warning)
+        #expect(outcome("GitHub access", SystemFacts(tokenExpiresAt: now.addingTimeInterval(-60)), now: now) == .failure)
+        #expect(outcome("GitHub access", SystemFacts(tokenExpiresAt: now.addingTimeInterval(60 * 86_400)), now: now) == .ok)
+    }
+}

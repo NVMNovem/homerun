@@ -1,0 +1,41 @@
+import Darwin
+import Foundation
+import HomerunCore
+import IOKit.ps
+
+/// Gathers ``SystemFacts`` on this Mac. The agent adds what only it knows (configuration,
+/// credential, environments).
+public enum MacSystemFacts {
+    public static func gather(paths: HomerunPaths) -> SystemFacts {
+        let fm = FileManager.default
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory())
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage).flatMap { $0 } ?? 0
+        return SystemFacts(
+            macOSMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+            isAppleSilicon: sysctlInt("hw.optional.arm64") == 1,
+            memoryBytes: ProcessInfo.processInfo.physicalMemory,
+            freeDiskBytes: UInt64(max(0, free)),
+            kernelPresent: fm.fileExists(atPath: paths.kernel.path),
+            initfsPresent: fm.fileExists(atPath: paths.initfs.path),
+            helperPresent: fm.isExecutableFile(atPath: paths.helper.path),
+            environments: [:],
+            agentReachable: false,
+            credential: .none,
+            onBattery: onBattery)
+    }
+
+    public static var performanceCores: Int { sysctlInt("hw.perflevel0.physicalcpu") ?? ProcessInfo.processInfo.activeProcessorCount }
+
+    static func sysctlInt(_ name: String) -> Int? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname(name, &value, &size, nil, 0) == 0 ? Int(value) : nil
+    }
+
+    public static var onBattery: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return (type as String) == kIOPMBatteryPowerKey
+    }
+}

@@ -1,0 +1,107 @@
+import Foundation
+
+/// What `homerun doctor` looks at, gathered on the Mac and judged here so the judging is tested
+/// on Linux with made-up facts.
+public struct SystemFacts: Sendable, Equatable, Codable {
+    public var macOSMajorVersion: Int
+    public var isAppleSilicon: Bool
+    public var memoryBytes: UInt64
+    public var freeDiskBytes: UInt64
+    public var kernelPresent: Bool
+    public var initfsPresent: Bool
+    public var helperPresent: Bool
+    /// Environment name → its golden rootfs exists.
+    public var environments: [String: Bool]
+    public var configurationProblem: String?
+    public var agentReachable: Bool
+    public var credential: Credential
+    public var tokenExpiresAt: Date?
+    public var onBattery: Bool
+
+    public enum Credential: String, Sendable, Codable { case none, token, service }
+
+    public init(macOSMajorVersion: Int = 26, isAppleSilicon: Bool = true, memoryBytes: UInt64 = 16 * .gibibyte,
+                freeDiskBytes: UInt64 = 100 * .gibibyte, kernelPresent: Bool = true, initfsPresent: Bool = true,
+                helperPresent: Bool = true, environments: [String: Bool] = ["default": true],
+                configurationProblem: String? = nil, agentReachable: Bool = true, credential: Credential = .token,
+                tokenExpiresAt: Date? = nil, onBattery: Bool = false) {
+        self.macOSMajorVersion = macOSMajorVersion
+        self.isAppleSilicon = isAppleSilicon
+        self.memoryBytes = memoryBytes
+        self.freeDiskBytes = freeDiskBytes
+        self.kernelPresent = kernelPresent
+        self.initfsPresent = initfsPresent
+        self.helperPresent = helperPresent
+        self.environments = environments
+        self.configurationProblem = configurationProblem
+        self.agentReachable = agentReachable
+        self.credential = credential
+        self.tokenExpiresAt = tokenExpiresAt
+        self.onBattery = onBattery
+    }
+}
+
+public struct DoctorCheck: Sendable, Equatable, Codable {
+    public enum Outcome: String, Sendable, Codable { case ok, warning, failure }
+    public var name: String
+    public var outcome: Outcome
+    public var detail: String
+
+    public init(_ name: String, _ outcome: Outcome, _ detail: String) {
+        self.name = name
+        self.outcome = outcome
+        self.detail = detail
+    }
+}
+
+public enum Doctor {
+    /// Refuse a Linux job under this much free disk (plan, "Resource policy").
+    public static let minimumFreeDiskForLinux: UInt64 = 20 * .gibibyte
+
+    public static func check(_ f: SystemFacts, now: Date = Date()) -> [DoctorCheck] {
+        var checks: [DoctorCheck] = []
+        func add(_ name: String, _ ok: Bool, _ good: String, _ bad: String, warnOnly: Bool = false) {
+            checks.append(DoctorCheck(name, ok ? .ok : (warnOnly ? .warning : .failure), ok ? good : bad))
+        }
+        add("Mac", f.isAppleSilicon && f.macOSMajorVersion >= 26,
+            "Apple silicon, macOS \(f.macOSMajorVersion)",
+            "Homerun needs an Apple silicon Mac on macOS 26 or later (this is \(f.isAppleSilicon ? "Apple silicon" : "Intel"), macOS \(f.macOSMajorVersion)).")
+        let budget = MemoryBudget(installedBytes: f.memoryBytes)
+        add("Memory", budget.defaultConcurrency >= 1,
+            "\(f.memoryBytes / .gibibyte) GB, budget \(budget.budgetBytes / .gibibyte) GB: \(budget.defaultConcurrency) job(s) at once",
+            "\(f.memoryBytes / .gibibyte) GB leaves no room for an 8 GB job VM next to the host reserve.")
+        add("Disk", f.freeDiskBytes >= minimumFreeDiskForLinux,
+            "\(f.freeDiskBytes / .gibibyte) GB free",
+            "Only \(f.freeDiskBytes / .gibibyte) GB free; Linux jobs need \(minimumFreeDiskForLinux / .gibibyte) GB.")
+        add("VM helper", f.helperPresent, "homerun-vm found", "homerun-vm is missing next to the agent. Reinstall Homerun.")
+        add("Kernel", f.kernelPresent, "Linux kernel found", "The Linux kernel is missing. See Docs/ManualTests/M1.5.md for where it goes.")
+        add("Init filesystem", f.initfsPresent, "vminit found", "The init filesystem is missing; the agent unpacks it on first start.", warnOnly: true)
+        if f.environments.isEmpty {
+            checks.append(DoctorCheck("Environments", .failure, "No environment is configured. Run `homerun setup`."))
+        }
+        for (name, present) in f.environments.sorted(by: { $0.key < $1.key }) {
+            add("Environment \(name)", present, "image found", "The image for \(name) is missing.")
+        }
+        if let problem = f.configurationProblem {
+            checks.append(DoctorCheck("Configuration", .failure, problem))
+        } else {
+            checks.append(DoctorCheck("Configuration", .ok, "valid"))
+        }
+        switch f.credential {
+        case .none:
+            checks.append(DoctorCheck("GitHub access", .failure, "No token or Homerun service. Run `homerun setup`."))
+        case .service:
+            checks.append(DoctorCheck("GitHub access", .ok, "through your Homerun service"))
+        case .token:
+            if let expiry = f.tokenExpiresAt, let warning = TokenExpiry.warning(expiresAt: expiry, now: now) {
+                checks.append(DoctorCheck("GitHub access", expiry <= now ? .failure : .warning, warning))
+            } else {
+                checks.append(DoctorCheck("GitHub access", .ok, "fine-grained token in the Keychain"))
+            }
+        }
+        add("Agent", f.agentReachable, "homerund is running",
+            "homerund is not running. Run `homerun start`, or `homerun setup` if it was never registered.")
+        add("Power", !f.onBattery, "on AC power", "On battery: Homerun does not take new jobs.", warnOnly: true)
+        return checks
+    }
+}
