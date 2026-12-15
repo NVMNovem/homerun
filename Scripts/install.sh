@@ -29,7 +29,7 @@ tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
     || fail "could not ask GitHub for the newest release."
 [ -n "$tag" ] || fail "$REPO has no release yet."
 url="https://github.com/$REPO/releases/download/$tag/Homerun.zip"
-echo "Downloading Homerun $tag…"
+echo "Downloading Homerun ${tag}…"
 curl -fL --retry 3 --progress-bar -o "$tmp/Homerun.zip" "$url" \
     || fail "could not download $url."
 
