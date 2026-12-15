@@ -22,10 +22,11 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# The release GitHub marks Latest (every main build is one: 0.0.1, 0.0.2, …).
-tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+# The newest release (every main build is one: 0.0.1, 0.0.2, …). Not /releases/latest: GitHub
+# leaves pre-releases out of that, and everything before 1.0.0 is one.
+tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" \
     | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')" \
-    || fail "could not ask GitHub for the latest release."
+    || fail "could not ask GitHub for the newest release."
 [ -n "$tag" ] || fail "$REPO has no release yet."
 url="https://github.com/$REPO/releases/download/$tag/Homerun.zip"
 echo "Downloading Homerun $tag…"

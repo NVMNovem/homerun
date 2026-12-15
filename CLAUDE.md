@@ -23,3 +23,15 @@ the source tree as `<Module>Tests`.
   service and is a separate matter.)
 - **No `Manager` suffix** on core types. No crash upload.
 - Containerization is pinned exactly (its API is only stable within a minor version).
+
+## Versions and releases
+
+- Every push to `main` that passes CI is released by the "Publish release" job as the next plain
+  semver version: `0.0.1`, `0.0.2`, … Tags have no `v` prefix and no suffix (`-preview`, `-beta`).
+- `VERSION` holds the **lowest** version the next release may get. `Scripts/next-version.sh` bumps
+  the patch of the newest release, or takes `VERSION` when that is higher. To start a new minor or
+  major (`0.1.0`, `1.0.0`), change `VERSION` in a PR; never edit it just to bump a patch.
+- `0.x` releases are GitHub pre-releases; from `1.0.0` on a release is marked Latest. The installer
+  takes the newest release either way.
+- The bundle's Info.plist carries the version, CI's build number, the commit and the build date
+  (`Scripts/make-bundle.sh`); `BuildInfo` shows them in `homerun --version` and Settings, About.

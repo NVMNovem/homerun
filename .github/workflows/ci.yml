@@ -65,8 +65,8 @@ jobs:
           retention-days: 7
 
   # Its own job, so the Actions page shows plainly whether a release went out. Every main push is
-  # released as the next plain version (0.0.1, 0.0.2, …; see Scripts/next-version.sh), marked Latest
-  # on Releases; the installer takes the latest.
+  # released as the next plain version (0.0.1, 0.0.2, …; see Scripts/next-version.sh), a pre-release
+  # while the version is 0.x and marked Latest from 1.0.0 on; the installer takes the newest either way.
   release:
     name: Publish release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -113,7 +113,12 @@ jobs:
 
           Settings, About in the app and \`homerun --version\` show which version you have.
           NOTES
-          gh release create "$VERSION" Homerun.zip --latest --title "$title" --notes-file notes.md --target "$GITHUB_SHA"
+          # 0.x is a pre-release; from 1.0.0 on a release is marked Latest.
+          case "$VERSION" in
+            0.*) kind=--prerelease ;;
+            *) kind=--latest ;;
+          esac
+          gh release create "$VERSION" Homerun.zip "$kind" --title "$title" --notes-file notes.md --target "$GITHUB_SHA"
           # The old rolling "preview" release from before plain versions.
           gh release delete preview --cleanup-tag --yes 2>/dev/null || true
           {

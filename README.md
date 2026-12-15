@@ -51,8 +51,8 @@ homerun status
 The installer puts Homerun.app in `~/Applications` and a `homerun` command in `~/.local/bin`, then
 opens the app, which walks you through the rest; run it again to update. The CLI lines above are for
 a headless Mac. Every push to `main` that passes CI is released as the next version (0.0.1, 0.0.2,
-…; raise `VERSION` to start a new minor), ad-hoc signed and not notarized yet. `homerun --version`
-and Settings, About show which version, build and commit you have.
+…; raise `VERSION` to start a new minor), as a pre-release until 1.0.0, ad-hoc signed and not
+notarized yet. `homerun --version` and Settings, About show which version, build and commit you have.
 `homerun token set` (a fine-grained token, read without echo) works instead of `sign-in`.
 
 Homerun downloads the Linux kernel (Kata Containers' guest kernel, checksummed) and builds each
