@@ -31,4 +31,21 @@ import Testing
         #expect(outcome("GitHub access", SystemFacts(tokenExpiresAt: now.addingTimeInterval(-60)), now: now) == .failure)
         #expect(outcome("GitHub access", SystemFacts(tokenExpiresAt: now.addingTimeInterval(60 * 86_400)), now: now) == .ok)
     }
+
+    @Test func anAgentFromAnotherAppOrBuildFails() {
+        let client = AgentClient(build: "Homerun 0.0.3 (build 31)", bundle: "/Users/me/Applications/Homerun.app")
+        let same = SystemFacts(agentBuild: client.build, agentBundle: client.bundle)
+        #expect(client.mismatch(same) == nil)
+        #expect(Doctor.check(same, client: client).allSatisfy { $0.outcome == .ok })
+
+        let old = SystemFacts()
+        #expect(client.mismatch(old)?.contains("an older Homerun") == true)
+        #expect(Doctor.check(old, client: client).first { $0.name == "Agent version" }?.outcome == .failure)
+
+        let elsewhere = SystemFacts(agentBuild: client.build, agentBundle: "/Users/me/src/homerun/.build/Homerun.app")
+        #expect(client.mismatch(elsewhere)?.contains(".build/Homerun.app") == true)
+        // Without a client (tests, older callers) nothing is compared.
+        #expect(Doctor.check(old).allSatisfy { $0.outcome == .ok })
+    }
 }
+

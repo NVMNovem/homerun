@@ -12,7 +12,7 @@ struct Doctor: AsyncParsableCommand {
             facts = env.localFacts()
             facts.agentReachable = false
         }
-        let checks = HomerunCore.Doctor.check(facts)
+        let checks = HomerunCore.Doctor.check(facts, client: env.client)
         for c in checks {
             let mark = switch c.outcome { case .ok: "ok  "; case .warning: "warn"; case .failure: "FAIL" }
             env.output.line("\(mark)  \(c.name): \(c.detail)")

@@ -12,12 +12,14 @@ public struct CLIEnvironment: Sendable {
     public var localFacts: @Sendable () -> SystemFacts
     /// Opens a URL in the browser (the device-flow page). Does nothing in tests.
     public var openURL: @Sendable (URL) -> Void
+    /// This CLI, to tell whether the agent is the same build from the same app. Nil in tests.
+    public var client: AgentClient?
 
     public init(connection: any AgentConnection, service: any AgentService, output: any OutputSink = StandardOutput(),
                 secrets: any SecretReader = TerminalSecretReader(),
                 fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                 localFacts: @escaping @Sendable () -> SystemFacts = { SystemFacts(agentReachable: false) },
-                openURL: @escaping @Sendable (URL) -> Void = { _ in }) {
+                openURL: @escaping @Sendable (URL) -> Void = { _ in }, client: AgentClient? = nil) {
         self.connection = connection
         self.service = service
         self.output = output
@@ -25,6 +27,7 @@ public struct CLIEnvironment: Sendable {
         self.fileExists = fileExists
         self.localFacts = localFacts
         self.openURL = openURL
+        self.client = client
     }
 
     private static let lock = NSLock()

@@ -44,7 +44,7 @@ import Testing
     @Test func everyCommandParses() throws {
         for args in [["status"], ["status", "--json"], ["start"], ["stop"], ["stop", "--now"], ["doctor"],
                      ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["token", "set"],
-                     ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"]] {
+                     ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"], ["agent", "reset"]] {
             _ = try HomerunCommand.parseAsRoot(args)
         }
     }
@@ -110,6 +110,24 @@ import Testing
         CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output)
         await #expect(throws: (any Error).self) { try await ensureAgent(.current, attempts: 3, pause: .milliseconds(1)) }
         #expect(output.errors.joined().contains("did not start"))
+    }
+
+    @Test func agentResetRegistersFromThisAppAndChecksTheBuild() async throws {
+        service.isRegistered = true
+        await agent.setFacts(SystemFacts(agentBuild: "Homerun 0.0.3 (build 31)", agentBundle: "/Apps/Homerun.app"))
+        let client = AgentClient(build: "Homerun 0.0.3 (build 31)", bundle: "/Apps/Homerun.app")
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output, client: client)
+        try await AgentReset.reset(.current, attempts: 3, pause: .milliseconds(1))
+        #expect(service.registrations == 1)
+        #expect(output.text.contains("runs from this app"))
+    }
+
+    @Test func agentResetReportsAnAgentStillRunFromAnotherApp() async throws {
+        await agent.setFacts(SystemFacts(agentBuild: nil, agentBundle: nil))
+        let client = AgentClient(build: "Homerun 0.0.3 (build 31)", bundle: "/Apps/Homerun.app")
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output, client: client)
+        await #expect(throws: (any Error).self) { try await AgentReset.reset(.current, attempts: 2, pause: .milliseconds(1)) }
+        #expect(output.errors.joined().contains("an older Homerun"))
     }
 
     @Test func signOut() async throws {

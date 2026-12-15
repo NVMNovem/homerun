@@ -19,6 +19,10 @@ public struct SystemFacts: Sendable, Equatable, Codable {
     /// The Homerun service this Mac is signed in to, if any.
     public var serviceAccount: ServiceAccount?
     public var onBattery: Bool
+    /// Which Homerun the agent is (``BuildInfo/description``); nil from an agent older than 0.0.3.
+    public var agentBuild: String?
+    /// The Homerun.app launchd runs the agent from; nil from an agent older than 0.0.3.
+    public var agentBundle: String?
 
     public enum Credential: String, Sendable, Codable { case none, token, service }
 
@@ -26,7 +30,8 @@ public struct SystemFacts: Sendable, Equatable, Codable {
                 freeDiskBytes: UInt64 = 100 * .gibibyte, kernelPresent: Bool = true, initfsPresent: Bool = true,
                 helperPresent: Bool = true, environments: [String: Bool] = ["default": true],
                 configurationProblem: String? = nil, agentReachable: Bool = true, credential: Credential = .token,
-                tokenExpiresAt: Date? = nil, serviceAccount: ServiceAccount? = nil, onBattery: Bool = false) {
+                tokenExpiresAt: Date? = nil, serviceAccount: ServiceAccount? = nil, onBattery: Bool = false,
+                agentBuild: String? = nil, agentBundle: String? = nil) {
         self.macOSMajorVersion = macOSMajorVersion
         self.isAppleSilicon = isAppleSilicon
         self.memoryBytes = memoryBytes
@@ -41,6 +46,8 @@ public struct SystemFacts: Sendable, Equatable, Codable {
         self.tokenExpiresAt = tokenExpiresAt
         self.serviceAccount = serviceAccount
         self.onBattery = onBattery
+        self.agentBuild = agentBuild
+        self.agentBundle = agentBundle
     }
 }
 
@@ -61,7 +68,9 @@ public enum Doctor {
     /// Refuse a Linux job under this much free disk (plan, "Resource policy").
     public static let minimumFreeDiskForLinux: UInt64 = 20 * .gibibyte
 
-    public static func check(_ f: SystemFacts, now: Date = Date()) -> [DoctorCheck] {
+    /// - Parameter client: the asking app or CLI; when given, an agent of another build or from
+    ///   another Homerun.app fails the "Agent version" check.
+    public static func check(_ f: SystemFacts, now: Date = Date(), client: AgentClient? = nil) -> [DoctorCheck] {
         var checks: [DoctorCheck] = []
         func add(_ name: String, _ ok: Bool, _ good: String, _ bad: String, warnOnly: Bool = false) {
             checks.append(DoctorCheck(name, ok ? .ok : (warnOnly ? .warning : .failure), ok ? good : bad))
@@ -105,7 +114,37 @@ public enum Doctor {
         }
         add("Agent", f.agentReachable, "homerund is running",
             "homerund is not running. Run `homerun start`, or `homerun setup` if it was never registered.")
+        if f.agentReachable, let client, let mismatch = client.mismatch(f) {
+            checks.append(DoctorCheck("Agent version", .failure, mismatch))
+        }
         add("Power", !f.onBattery, "on AC power", "On battery: Homerun does not take new jobs.", warnOnly: true)
         return checks
+    }
+}
+
+/// The app or CLI asking the agent: which build it is and which Homerun.app it is in.
+public struct AgentClient: Sendable, Equatable {
+    public var build: String
+    public var bundle: String?
+
+    public init(build: String, bundle: String?) {
+        self.build = build
+        self.bundle = bundle
+    }
+
+    /// This process's, from its bundle.
+    public static var current: AgentClient {
+        AgentClient(build: BuildInfo.current.description, bundle: Bundle.main.bundlePath)
+    }
+
+    /// Why the agent is not this one's, for a person; nil when it is. launchd runs the agent from
+    /// whichever Homerun.app registered it first, such as an older build from source.
+    public func mismatch(_ facts: SystemFacts) -> String? {
+        let sameBuild = facts.agentBuild == build
+        let sameBundle = facts.agentBundle == nil || bundle == nil || facts.agentBundle == bundle
+        if sameBuild && sameBundle { return nil }
+        let agent = facts.agentBuild ?? "an older Homerun"
+        let place = facts.agentBundle.map { " from \($0)" } ?? ""
+        return "launchd runs the agent\(place) (\(agent)), not this \(build). Run `homerun agent reset` to run it from this app."
     }
 }

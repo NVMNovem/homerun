@@ -52,12 +52,17 @@ final class AppModel {
         StatusSummary.make(status: status, facts: agentFacts, configuration: configuration)
     }
 
+    /// Why the agent launchd runs is not this app's (another copy of Homerun.app, another
+    /// build); nil when it is, or when it cannot be asked.
+    var agentMismatch: String? { agentFacts.flatMap { AgentClient.current.mismatch($0) } }
+
     var onboardingStep: OnboardingStep {
-        Onboarding.step(localFacts: localFacts, agentFacts: agentFacts, agentRegistered: agentRegistered,
+        if agentMismatch != nil { return .agent }
+        return Onboarding.step(localFacts: localFacts, agentFacts: agentFacts, agentRegistered: agentRegistered,
                         configuration: configuration)
     }
 
-    var checks: [DoctorCheck] { Doctor.check(agentFacts ?? localFacts) }
+    var checks: [DoctorCheck] { Doctor.check(agentFacts ?? localFacts, client: agentFacts == nil ? nil : .current) }
 
     var budget: MemoryBudget { MemoryBudget(installedBytes: localFacts.memoryBytes) }
 
@@ -126,6 +131,17 @@ final class AppModel {
             try registration.register()
             // launchd starts the agent on demand; give it a moment before the next refresh.
             try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// Registers the agent again from this app, as `homerun agent reset` does: launchd keeps
+    /// running it from whichever Homerun.app registered it first. Running jobs stop.
+    func resetAgent() {
+        perform { [self] in
+            try? registration.unregister()
+            try? await Task.sleep(for: .seconds(1))
+            try registration.register()
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 
