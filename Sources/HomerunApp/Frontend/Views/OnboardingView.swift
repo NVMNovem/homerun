@@ -55,6 +55,13 @@ struct OnboardingView: View {
                 Text("The agent is allowed but does not answer yet. If macOS asked, allow Homerun under System Settings, General, Login Items.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let problem = model.agentProblem {
+                    Text(problem)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 checkAgain
             } else {
                 Text("macOS may ask you to allow it under System Settings, General, Login Items. Homerun opens that page if so.")

@@ -11,6 +11,8 @@ final class AppModel {
     // From the agent (nil: not reachable).
     private(set) var status: RunnerPoolStatus?
     private(set) var agentFacts: SystemFacts?
+    /// Why the last call to the agent failed, shown while it does not answer; nil when it did.
+    private(set) var agentProblem: String?
     private(set) var configuration: PoolConfiguration?
     // Seen by the app itself.
     private(set) var localFacts: SystemFacts
@@ -83,18 +85,24 @@ final class AppModel {
     func refresh(full: Bool = true) async {
         agentRegistered = registration.isRegistered
         if full { localFacts = MacSystemFacts.gather(paths: paths) }
-        do {
-            status = try await connection.status()
-            if full || agentFacts == nil {
-                agentFacts = try await connection.systemFacts()
-                configuration = try await connection.configuration()
-            }
-        } catch {
+        // Each call on its own, so one failing (and saying why) does not hide what the others return.
+        var problem: String?
+        do { status = try await connection.status() } catch {
             status = nil
-            agentFacts = nil
-            // An XPC connection that failed to look the agent up stays invalid; start afresh.
-            connection = XPCAgentConnection()
+            problem = "status: \(error)"
         }
+        if full || agentFacts == nil {
+            do { agentFacts = try await connection.systemFacts() } catch {
+                agentFacts = nil
+                problem = problem ?? "system facts: \(error)"
+            }
+            do { configuration = try await connection.configuration() } catch {
+                problem = problem ?? "configuration: \(error)"
+            }
+        }
+        agentProblem = problem
+        // An XPC connection that failed to look the agent up stays invalid; start afresh.
+        if problem != nil { connection = XPCAgentConnection() }
         loaded = true
         if onboardingStep == .done { firstRunFinished = true }
     }
