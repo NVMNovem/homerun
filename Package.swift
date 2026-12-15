@@ -49,6 +49,8 @@ targets += [
         "HomerunCLI", "HomerunMac",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
     ]),
+    // Homerun.app's window and menu bar extra (SwiftUI). Asks homerund over XPC like the CLI.
+    .executableTarget(name: "HomerunApp", dependencies: ["HomerunCore", "HomerunMac"]),
     .testTarget(name: "HomerunMacTests", dependencies: ["HomerunMac"]),
 ]
 #endif

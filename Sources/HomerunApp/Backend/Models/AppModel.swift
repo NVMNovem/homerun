@@ -1,0 +1,207 @@
+import AppKit
+import Foundation
+import HomerunCore
+import HomerunMac
+import Observation
+
+/// Everything the window and the menu bar show, refreshed from homerund over XPC. The app keeps no
+/// state of its own: quitting it, or closing the window, leaves the agent serving.
+@MainActor @Observable
+final class AppModel {
+    // From the agent (nil: not reachable).
+    private(set) var status: RunnerPoolStatus?
+    private(set) var agentFacts: SystemFacts?
+    private(set) var configuration: PoolConfiguration?
+    // Seen by the app itself.
+    private(set) var localFacts: SystemFacts
+    private(set) var agentRegistered: Bool
+    /// The first refresh finished; until then the window does not decide between first run and
+    /// the sidebar.
+    private(set) var loaded = false
+
+    /// A device-flow sign-in waiting for the person to enter the code on GitHub.
+    private(set) var pendingSignIn: ServiceSignIn?
+    /// The last failed action, for a person. Cleared by the next action.
+    var lastError: String?
+    /// An action is running; buttons that would start another one are disabled.
+    private(set) var working = false
+
+    var section: AppSection = .overview
+
+    @ObservationIgnored private let paths = HomerunPaths.standard
+    @ObservationIgnored private let registration = LaunchAgentRegistration()
+    @ObservationIgnored private var connection: any AgentConnection = XPCAgentConnection()
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    init() {
+        localFacts = MacSystemFacts.gather(paths: .standard)
+        agentRegistered = LaunchAgentRegistration().isRegistered
+        startRefreshing()
+    }
+
+    /// The first run reached its end once in this launch. After that the window keeps its sidebar
+    /// even if the agent goes away for a moment; Overview says what is wrong.
+    private(set) var firstRunFinished = false
+
+    var showsFirstRun: Bool { !firstRunFinished && onboardingStep != .done }
+
+    var summary: StatusSummary {
+        StatusSummary.make(status: status, facts: agentFacts, configuration: configuration)
+    }
+
+    var onboardingStep: OnboardingStep {
+        Onboarding.step(localFacts: localFacts, agentFacts: agentFacts, agentRegistered: agentRegistered,
+                        configuration: configuration)
+    }
+
+    var checks: [DoctorCheck] { Doctor.check(agentFacts ?? localFacts) }
+
+    var budget: MemoryBudget { MemoryBudget(installedBytes: localFacts.memoryBytes) }
+
+    /// Where the bundled CLI is, for the Settings screen.
+    var cliPath: String {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/homerun").path
+    }
+
+    // MARK: Refreshing
+
+    /// Refreshes every 2 seconds while the app runs. Status is cheap; facts and configuration are
+    /// read every fifth time, or right after an action.
+    func startRefreshing() {
+        guard refreshTask == nil else { return }
+        refreshTask = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                await self?.refresh(full: tick % 5 == 0)
+                tick += 1
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    func refresh(full: Bool = true) async {
+        agentRegistered = registration.isRegistered
+        if full { localFacts = MacSystemFacts.gather(paths: paths) }
+        do {
+            status = try await connection.status()
+            if full || agentFacts == nil {
+                agentFacts = try await connection.systemFacts()
+                configuration = try await connection.configuration()
+            }
+        } catch {
+            status = nil
+            agentFacts = nil
+            // An XPC connection that failed to look the agent up stays invalid; start afresh.
+            connection = XPCAgentConnection()
+        }
+        loaded = true
+        if onboardingStep == .done { firstRunFinished = true }
+    }
+
+    /// Runs an action, shows its error, then refreshes everything.
+    private func perform(_ action: @escaping @MainActor @Sendable () async throws -> Void) {
+        guard !working else { return }
+        working = true
+        lastError = nil
+        Task {
+            do { try await action() } catch { lastError = "\(error)" }
+            await refresh()
+            working = false
+        }
+    }
+
+    // MARK: Agent
+
+    func registerAgent() {
+        perform { [self] in
+            try registration.register()
+            // launchd starts the agent on demand; give it a moment before the next refresh.
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    func unregisterAgent() {
+        perform { [self] in
+            try? await connection.stop(drain: false)
+            try registration.unregister()
+        }
+    }
+
+    func startServing() { perform { [self] in try await connection.start() } }
+
+    func stopServing(drain: Bool) { perform { [self] in try await connection.stop(drain: drain) } }
+
+    /// Copies a Linux kernel (vmlinux) into place, until Homerun ships its own.
+    func installKernel(from url: URL) {
+        perform { [paths] in
+            let fm = FileManager.default
+            try fm.createDirectory(at: paths.kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: paths.kernel.path) { try fm.removeItem(at: paths.kernel) }
+            try fm.copyItem(at: url, to: paths.kernel)
+        }
+    }
+
+    // MARK: GitHub
+
+    /// GitHub's device flow through a Homerun service: shows the code, opens GitHub, waits for the
+    /// person. The session stays in the agent.
+    func signIn(service: URL = ServiceAccount.sharedService) {
+        perform { [self] in
+            try ServiceAccount.validate(service)
+            let signIn = try await connection.startServiceSignIn(service: service)
+            pendingSignIn = signIn
+            defer { pendingSignIn = nil }
+            _ = NSWorkspace.shared.open(signIn.verificationURI)
+            _ = try await connection.finishServiceSignIn()
+            if try await connection.configuration() != nil { try await connection.start() }
+        }
+    }
+
+    func copySignInCode() {
+        guard let code = pendingSignIn?.userCode else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+    }
+
+    func signOut() { perform { [self] in try await connection.signOutOfService() } }
+
+    /// Hands a fine-grained token to the agent, which keeps it in the Keychain. The app keeps no
+    /// copy.
+    func saveToken(_ token: String) {
+        let token = Redacted(token.trimmingCharacters(in: .whitespacesAndNewlines))
+        perform { [self] in
+            guard token.value.hasPrefix("github_pat_") || token.value.hasPrefix("ghp_") else {
+                throw AppError("That does not look like a GitHub token (github_pat_… or ghp_…).")
+            }
+            try await connection.setToken(token)
+            if try await connection.configuration() != nil { try await connection.start() }
+        }
+    }
+
+    // MARK: Scope
+
+    /// Saves what to serve and starts serving.
+    func apply(_ draft: ScopeDraft) {
+        perform { [self] in
+            if let problem = draft.problem { throw AppError(problem) }
+            let existing = try await connection.configuration()
+            guard let configuration = draft.configuration(existing: existing, budget: budget) else { return }
+            let image = configuration.defaultEnvironment?.rootfs ?? ""
+            guard FileManager.default.fileExists(atPath: image) else { throw AppError("There is no image at \(image).") }
+            if !registration.isRegistered { try registration.register() }
+            try await connection.setConfiguration(configuration)
+            try await connection.start()
+        }
+    }
+
+    // MARK: Logs
+
+    func logs(runner: String?, lines: Int = 300) async -> String {
+        do { return try await connection.logs(runner: runner, lines: lines) } catch { return "\(error)" }
+    }
+}
+
+struct AppError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}

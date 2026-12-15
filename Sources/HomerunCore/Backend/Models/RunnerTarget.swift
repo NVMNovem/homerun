@@ -31,7 +31,7 @@ public enum RunnerTarget: Sendable, Hashable, Codable, CustomStringConvertible {
 
 /// What this Mac serves: an organisation through one runner group (warm runners), or a list of
 /// picked repositories (runners started on demand for queued jobs).
-public enum RunnerScope: Sendable, Equatable, Codable {
+public enum RunnerScope: Sendable, Hashable, Codable {
     case organization(name: String, runnerGroupID: Int)
     case repositories([String])
 
