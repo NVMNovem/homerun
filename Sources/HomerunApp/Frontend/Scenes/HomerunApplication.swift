@@ -13,6 +13,7 @@ struct HomerunApplication: App {
         Window("Homerun", id: MainWindow.id) {
             MainWindow()
                 .environment(model)
+                .tint(.homerun)
                 .onAppear { DockIcon.show() }
                 .onDisappear { DockIcon.hide() }
         }
@@ -22,6 +23,7 @@ struct HomerunApplication: App {
         MenuBarExtra {
             MenuBarPanel()
                 .environment(model)
+                .tint(.homerun)
         } label: {
             MenuBarLabel(summary: model.summary, busy: model.status?.busyCount ?? 0)
         }
