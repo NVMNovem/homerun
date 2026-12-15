@@ -12,7 +12,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 IDENTITY="${HOMERUN_SIGN:--}"
 OUT="${HOMERUN_OUT:-.build/Homerun.app}"
-VERSION="$(git describe --tags --always 2>/dev/null || echo 0.0.0)"
+# CI passes the release version (0.0.1, 0.0.2, …; Scripts/next-version.sh); a local build says which commit it is.
+VERSION="${HOMERUN_VERSION:-$(cat VERSION)-dev+$(git rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+# CI passes its run number, so every release has a build number people can compare.
+BUILD="${HOMERUN_BUILD:-0}"
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILT_AT="$(date -u '+%Y-%m-%d %H:%M UTC')"
 
 swift build -c release --product homerun
 swift build -c release --product homerund
@@ -34,7 +39,9 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 	<key>CFBundleExecutable</key><string>HomerunApp</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
-	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleVersion</key><string>${BUILD}</string>
+	<key>HomerunCommit</key><string>${COMMIT}</string>
+	<key>HomerunBuiltAt</key><string>${BUILT_AT}</string>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<!-- Menu bar app; the Dock icon shows only while the window is open. -->

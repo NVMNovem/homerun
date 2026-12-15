@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Main pushes run one at a time, so each one sees the release before it and takes the next version.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'main-release' || format('ci-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   linux:
     name: HomerunCore and CLI on Linux
@@ -17,35 +22,109 @@ jobs:
   macos:
     name: Full package on macOS
     runs-on: macos-26
-    permissions:
-      contents: write   # the preview release, on pushes to main only
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # `git describe` names the version
+      - name: Version of this build
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(Scripts/next-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "This build is Homerun $version (build ${{ github.run_number }})."
       - run: swift --version
       - run: swift build --build-tests
       - run: swift test --skip-build --parallel
       - name: Bundle (ad-hoc signed)
+        env:
+          HOMERUN_VERSION: ${{ steps.version.outputs.version }}
+          HOMERUN_BUILD: ${{ github.run_number }}
         run: Scripts/make-bundle.sh
       - name: CLI smoke test (async subcommands run)
         run: |
           .build/Homerun.app/Contents/MacOS/homerun --help
+          .build/Homerun.app/Contents/MacOS/homerun --version | grep "Homerun ${{ steps.version.outputs.version }} (build ${{ github.run_number }}"
           set +e
           out=$(.build/Homerun.app/Contents/MacOS/homerun doctor 2>&1); code=$?
           echo "$out"
           # The agent is not running on CI: doctor must run its checks and fail on "Agent".
           test $code -eq 1 && echo "$out" | grep -q "FAIL  Agent"
-      - name: Publish the preview release (main only)
+      - name: Keep the bundle for the release job (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: ditto -c -k --keepParent .build/Homerun.app Homerun.zip
+      - name: Upload the bundle (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Homerun
+          path: Homerun.zip
+          retention-days: 7
+
+  # Its own job, so the Actions page shows plainly whether a release went out. Every main push is
+  # released as the next plain version (0.0.1, 0.0.2, …; see Scripts/next-version.sh), a pre-release
+  # while the version is 0.x and marked Latest from 1.0.0 on; the installer takes the newest either way.
+  release:
+    name: Publish release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Homerun
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.macos.outputs.version }}
+          BUILD: ${{ github.run_number }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          ditto -c -k --keepParent .build/Homerun.app Homerun.zip
-          notes="Built from ${GITHUB_SHA::7} on main. Ad-hoc signed, not notarized. Install: curl -fsSL https://homerun.novem.international/install | bash"
-          if gh release view preview >/dev/null 2>&1; then
-            gh release edit preview --notes "$notes" --target "$GITHUB_SHA"
-          else
-            gh release create preview --prerelease --title "Preview" --notes "$notes" --target "$GITHUB_SHA"
-          fi
-          gh release upload preview Homerun.zip --clobber
+          short="${GITHUB_SHA::7}"
+          when="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          subject="$(printf '%s\n' "$COMMIT_MESSAGE" | head -1)"
+          # A merge commit: name the pull request by its title.
+          case "$subject" in
+            "Merge pull request #"*)
+              number="$(printf '%s' "$subject" | grep -o '#[0-9]*' | head -1)"
+              pr="$(printf '%s\n' "$COMMIT_MESSAGE" | sed -n '3p')"
+              subject="${pr:-$subject} ($number)" ;;
+          esac
+          title="Homerun $VERSION"
+          cat > notes.md <<NOTES
+          **$subject**
+
+          Build $BUILD, built $when from [\`$short\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) on main. Ad-hoc signed, not notarized yet.
+
+          Install or update (restarts the agent, so wait until no job runs):
+
+          \`\`\`
+          curl -fsSL https://homerun.novem.international/install | bash
+          \`\`\`
+
+          Settings, About in the app and \`homerun --version\` show which version you have.
+          NOTES
+          # 0.x is a pre-release; from 1.0.0 on a release is marked Latest.
+          case "$VERSION" in
+            0.*) kind=--prerelease ;;
+            *) kind=--latest ;;
+          esac
+          gh release create "$VERSION" Homerun.zip "$kind" --title "$title" --notes-file notes.md --target "$GITHUB_SHA"
+          # The old rolling "preview" release from before plain versions.
+          gh release delete preview --cleanup-tag --yes 2>/dev/null || true
+          {
+            echo "### Published $title"
+            echo
+            echo "$when, build $BUILD, commit \`$short\`: $subject"
+            echo
+            echo "[Open the release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$VERSION)"
+          } >> "$GITHUB_STEP_SUMMARY"
