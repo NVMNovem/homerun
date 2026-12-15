@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds Homerun.app: the app (HomerunApp, window and menu bar), the CLI, the agent and the VM
-# helper in Contents/MacOS, the launch agent plist in Contents/Library/LaunchAgents, hardened runtime, and
+# helper in Contents/MacOS, the app icon (Resources/AppIcon/Homerun.icon, made in Icon Composer) in
+# Contents/Resources, the launch agent plist in Contents/Library/LaunchAgents, hardened runtime, and
 # the virtualization entitlement on homerun-vm only (spike S7).
 #
 #   Scripts/make-bundle.sh                      # ad-hoc signed, for this Mac
@@ -25,9 +26,15 @@ swift build -c "$CONFIGURATION"
 BIN="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 
 rm -rf "$OUT"
-mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Library/LaunchAgents"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Library/LaunchAgents" "$OUT/Contents/Resources"
 cp "$BIN/HomerunApp" "$BIN/homerun" "$BIN/homerund" "$BIN/homerun-vm" "$OUT/Contents/MacOS/"
 cp Resources/LaunchAgents/com.novem.homerun.agent.plist "$OUT/Contents/Library/LaunchAgents/"
+# The Icon Composer icon compiles to Assets.car (light, dark and tinted layers) plus Homerun.icns for
+# places that still read a flat icon. There is no Xcode project, so actool runs here.
+xcrun actool Resources/AppIcon/Homerun.icon --compile "$OUT/Contents/Resources" \
+	--app-icon Homerun --include-all-app-icons --platform macosx --target-device mac \
+	--minimum-deployment-target 26.0 --output-partial-info-plist "$(mktemp -t homerun-icon)" \
+	--output-format human-readable-text --errors --warnings
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,6 +43,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 	<key>CFBundleIdentifier</key><string>com.novem.homerun</string>
 	<key>CFBundleName</key><string>Homerun</string>
 	<key>CFBundleExecutable</key><string>HomerunApp</string>
+	<key>CFBundleIconName</key><string>Homerun</string>
+	<key>CFBundleIconFile</key><string>Homerun</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>CFBundleVersion</key><string>${BUILD}</string>
