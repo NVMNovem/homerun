@@ -30,7 +30,8 @@ struct Status: AsyncParsableCommand {
         for w in s.warnings { lines.append("Warning: \(w)") }
         for r in s.runners {
             let minutes = Int(now.timeIntervalSince(r.startedAt) / 60)
-            lines.append("  \(r.name)  \(r.state.rawValue)  \(r.environment)  \(r.target)  \(minutes) min")
+            let job = r.job.map { "  job \"\($0)\"" } ?? ""
+            lines.append("  \(r.name)  \(r.state.rawValue)  \(r.environment)  \(r.target)  \(minutes) min\(job)")
         }
         return lines
     }

@@ -45,7 +45,7 @@ struct RunnerRow: View {
             Image(systemName: runner.state.symbolName)
                 .foregroundStyle(runner.state == .busy ? Color.homerun : Color.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(runner.state.title).font(.callout)
+                Text(runner.job.map { "Running \u{201C}\($0)\u{201D}" } ?? runner.state.title).font(.callout)
                 Text("\(runner.environment) · \(runner.target)")
                     .font(.caption)
                     .foregroundStyle(.secondary)

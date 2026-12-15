@@ -52,6 +52,7 @@ public actor RunnerPool {
         var committed: Bool
         var warm: Bool
         let startedAt: Date
+        var job: String?
     }
 
     /// - Parameters:
@@ -80,7 +81,7 @@ public actor RunnerPool {
             runners: live.values.sorted { $0.startedAt < $1.startedAt }.map {
                 RunnerSnapshot(name: $0.runner.name, environment: $0.environment.name,
                                target: $0.runner.target.description, state: $0.state,
-                               memoryBytes: $0.environment.memoryBytes, startedAt: $0.startedAt)
+                               memoryBytes: $0.environment.memoryBytes, startedAt: $0.startedAt, job: $0.job)
             },
             budgetBytes: budget.budgetBytes, usedBytes: committedBytes, problem: problem,
             warnings: warnings.keys.sorted().compactMap { warnings[$0] })
@@ -347,6 +348,7 @@ public actor RunnerPool {
         case let .jobStarted(job):
             live[name]?.state = .busy
             live[name]?.committed = true
+            live[name]?.job = job.isEmpty ? nil : job
             log("\(name): running job \(job)")
             drainIdleThatNoLongerFit()
         case let .jobFinished(result):
