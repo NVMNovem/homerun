@@ -28,6 +28,7 @@ let agent = HomerunAgent(.init(
     host: host, budget: budget, machineID: MachineIdentity.current,
     facts: { MacSystemFacts.gather(paths: paths) },
     readLog: { runner, lines in try log.tail(runner: runner, lines: lines) },
+    serviceAccountFile: ServiceAccountFile(url: paths.serviceAccount),
     log: log.write))
 
 let server = AgentXPCServer(agent: agent, log: log.write)

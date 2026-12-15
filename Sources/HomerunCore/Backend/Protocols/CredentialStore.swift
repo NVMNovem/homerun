@@ -6,4 +6,5 @@ public protocol CredentialStore: Sendable {
     func token() throws -> Redacted<String>?
     func setToken(_ token: Redacted<String>?) throws
     func serviceSession() throws -> Redacted<String>?
+    func setServiceSession(_ session: Redacted<String>?) throws
 }

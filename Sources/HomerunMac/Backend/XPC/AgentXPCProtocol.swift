@@ -2,7 +2,8 @@ import Foundation
 
 /// The agent's XPC interface. Values travel as JSON (`Data`) of HomerunCore's Codable models;
 /// errors as text for a person. The token is the only secret that crosses it, once, from the
-/// app or CLI to the agent.
+/// app or CLI to the agent. A service sign-in sends only the user code back; the device code and
+/// the session stay in the agent.
 @objc public protocol AgentXPCProtocol {
     func status(reply: @escaping @Sendable (Data?, String?) -> Void)
     func start(reply: @escaping @Sendable (String?) -> Void)
@@ -10,6 +11,9 @@ import Foundation
     func configuration(reply: @escaping @Sendable (Data?, String?) -> Void)
     func setConfiguration(_ json: Data, reply: @escaping @Sendable (String?) -> Void)
     func setToken(_ token: String, reply: @escaping @Sendable (String?) -> Void)
+    func startServiceSignIn(_ service: String, reply: @escaping @Sendable (Data?, String?) -> Void)
+    func finishServiceSignIn(reply: @escaping @Sendable (String?, String?) -> Void)
+    func signOutOfService(reply: @escaping @Sendable (String?) -> Void)
     func systemFacts(reply: @escaping @Sendable (Data?, String?) -> Void)
     func logs(runner: String?, lines: Int, reply: @escaping @Sendable (String?, String?) -> Void)
 }

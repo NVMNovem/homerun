@@ -2,7 +2,7 @@ import Foundation
 @testable import HomerunCore
 
 actor FakeRegistry: RunnerRegistry {
-    private(set) var registered: [(target: RunnerTarget, name: String, labels: [String])] = []
+    private(set) var registered: [(target: RunnerTarget, name: String, labels: [String], allowPublic: Bool)] = []
     private(set) var removed: [Int] = []
     private(set) var variables: [String] = []
     var listed: [RunnerTarget: [RegisteredRunner]] = [:]
@@ -19,8 +19,9 @@ actor FakeRegistry: RunnerRegistry {
     func setBusyOnGitHub(_ busy: Bool) { busyOnGitHub = busy }
     var registeredNames: [String] { registered.map(\.name) }
 
-    func registerJITRunner(at target: RunnerTarget, name: String, labels: [String], runnerGroupID: Int) async throws -> JITRunner {
-        registered.append((target, name, labels))
+    func registerJITRunner(at target: RunnerTarget, name: String, labels: [String], runnerGroupID: Int,
+                           allowPublicRepository: Bool) async throws -> JITRunner {
+        registered.append((target, name, labels, allowPublicRepository))
         defer { nextID += 1 }
         return JITRunner(id: nextID, name: name, target: target, encodedConfiguration: Redacted("jit-\(nextID)"))
     }

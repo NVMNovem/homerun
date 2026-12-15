@@ -10,7 +10,7 @@ struct Setup: AsyncParsableCommand {
         discussion: """
             Organisation:   homerun setup --org NVMNovem --runner-group 3 --image ~/homerun/default.ext4
             Repositories:   homerun setup --repo vdk/app --repo vdk/site --image ~/homerun/default.ext4
-            Then add a token with `homerun token set`.
+            Then sign in with `homerun sign-in`, or add a token with `homerun token set`.
             """)
 
     @Option(help: "Organisation to serve with warm runners in a runner group.") var org: String?
@@ -71,7 +71,7 @@ struct Setup: AsyncParsableCommand {
         env.output.line("Runners get: \(labelsText)")
         env.output.line("VM size: \(environment.cpus) CPUs, \(describe(environment.memoryBytes)).")
         if facts.credential == .none {
-            env.output.line("Next: add a fine-grained token with `homerun token set`, then `homerun start`.")
+            env.output.line("Next: `homerun sign-in` (Novem's shared service), or add a fine-grained token with `homerun token set` and run `homerun start`.")
         } else {
             try await env.connection.start()
             env.output.line("Started. See `homerun status`.")

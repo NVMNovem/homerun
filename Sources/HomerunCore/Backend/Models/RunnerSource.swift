@@ -4,7 +4,8 @@ import Foundation
 public enum RunnerSource: Sendable, Equatable, Codable {
     /// A fine-grained token in this Mac's Keychain. No server.
     case token
-    /// The owner's self-hosted Homerun service, with a device-flow session in the Keychain.
+    /// A Homerun service (Novem's shared one or the owner's own), with a device-flow session in
+    /// the Keychain.
     case service(URL)
 
     /// Picks the source from what is configured. A configured service wins: it adds pushed job
@@ -13,7 +14,7 @@ public enum RunnerSource: Sendable, Equatable, Codable {
         if let serviceURL, hasServiceSession { return .service(serviceURL) }
         if hasToken { return .token }
         if serviceURL != nil {
-            throw HomerunError.refused("A Homerun service is set up but this Mac is not signed in to it. Run `homerun setup --service`.")
+            throw HomerunError.refused("A Homerun service is set up but this Mac is not signed in to it. Run `homerun sign-in`.")
         }
         throw HomerunError.noCredentials
     }

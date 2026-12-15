@@ -224,7 +224,8 @@ public actor RunnerPool {
         try LabelPolicy.validate(labels, os: environment.os, arch: environment.arch)
         let name = RunnerName.make(machineID: machineID)
         let runner = try await registry.registerJITRunner(
-            at: target, name: name, labels: labels, runnerGroupID: configuration.scope.runnerGroupID)
+            at: target, name: name, labels: labels, runnerGroupID: configuration.scope.runnerGroupID,
+            allowPublicRepository: hasPublicOverride(target))
         live[name] = LiveRunner(runner: runner, environment: environment, machine: nil, state: .starting,
                                 committed: committed, warm: warm, startedAt: Date())
         publish()
@@ -330,15 +331,20 @@ public actor RunnerPool {
 
     // MARK: Gates, budget, variable
 
+    /// The person allowed this public repository with a typed confirmation.
+    private func hasPublicOverride(_ target: RunnerTarget) -> Bool {
+        guard case let .repository(owner, name) = target else { return false }
+        return configuration.publicRepositoryOverrides.contains { $0.lowercased() == "\(owner)/\(name)".lowercased() }
+    }
+
     private func checkGate(_ target: RunnerTarget) async throws {
         let decision: SafetyGate.Decision
         switch (target, configuration.scope) {
         case let (.organization(org), .organization(_, groupID)):
             decision = SafetyGate.decide(group: try await registry.runnerGroup(organization: org, id: groupID))
         case let (.repository(owner, name), _):
-            let override = configuration.publicRepositoryOverrides.contains { $0.lowercased() == "\(owner)/\(name)".lowercased() }
             decision = SafetyGate.decide(repository: try await registry.repository(owner: owner, name: name),
-                                         override: override)
+                                         override: hasPublicOverride(target))
         default:
             throw HomerunError.invalidConfiguration("\(target) does not match the scope")
         }

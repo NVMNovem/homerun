@@ -16,6 +16,8 @@ public struct SystemFacts: Sendable, Equatable, Codable {
     public var agentReachable: Bool
     public var credential: Credential
     public var tokenExpiresAt: Date?
+    /// The Homerun service this Mac is signed in to, if any.
+    public var serviceAccount: ServiceAccount?
     public var onBattery: Bool
 
     public enum Credential: String, Sendable, Codable { case none, token, service }
@@ -24,7 +26,7 @@ public struct SystemFacts: Sendable, Equatable, Codable {
                 freeDiskBytes: UInt64 = 100 * .gibibyte, kernelPresent: Bool = true, initfsPresent: Bool = true,
                 helperPresent: Bool = true, environments: [String: Bool] = ["default": true],
                 configurationProblem: String? = nil, agentReachable: Bool = true, credential: Credential = .token,
-                tokenExpiresAt: Date? = nil, onBattery: Bool = false) {
+                tokenExpiresAt: Date? = nil, serviceAccount: ServiceAccount? = nil, onBattery: Bool = false) {
         self.macOSMajorVersion = macOSMajorVersion
         self.isAppleSilicon = isAppleSilicon
         self.memoryBytes = memoryBytes
@@ -37,6 +39,7 @@ public struct SystemFacts: Sendable, Equatable, Codable {
         self.agentReachable = agentReachable
         self.credential = credential
         self.tokenExpiresAt = tokenExpiresAt
+        self.serviceAccount = serviceAccount
         self.onBattery = onBattery
     }
 }
@@ -89,9 +92,10 @@ public enum Doctor {
         }
         switch f.credential {
         case .none:
-            checks.append(DoctorCheck("GitHub access", .failure, "No token or Homerun service. Run `homerun setup`."))
+            checks.append(DoctorCheck("GitHub access", .failure, "Not signed in. Run `homerun sign-in`, or add a token with `homerun token set`."))
         case .service:
-            checks.append(DoctorCheck("GitHub access", .ok, "through your Homerun service"))
+            let detail = f.serviceAccount.map { "signed in to \($0.service.host ?? "the Homerun service") as \($0.login)" }
+            checks.append(DoctorCheck("GitHub access", .ok, detail ?? "through a Homerun service"))
         case .token:
             if let expiry = f.tokenExpiresAt, let warning = TokenExpiry.warning(expiresAt: expiry, now: now) {
                 checks.append(DoctorCheck("GitHub access", expiry <= now ? .failure : .warning, warning))

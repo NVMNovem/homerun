@@ -61,6 +61,19 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
     public func setToken(_ token: Redacted<String>) async throws {
         try await call { agent, done in agent.setToken(token.value) { done(self.check($0)) } }
     }
+    public func startServiceSignIn(service: URL) async throws -> ServiceSignIn {
+        try await call { agent, done in agent.startServiceSignIn(service.absoluteString) { done(self.decode($0, $1)) } }
+    }
+    public func finishServiceSignIn() async throws -> String {
+        try await call { agent, done in
+            agent.finishServiceSignIn { login, error in
+                done(error.map { .failure(AgentError(description: $0)) } ?? .success(login ?? ""))
+            }
+        }
+    }
+    public func signOutOfService() async throws {
+        try await call { agent, done in agent.signOutOfService { done(self.check($0)) } }
+    }
     public func systemFacts() async throws -> SystemFacts {
         try await call { agent, done in agent.systemFacts { done(self.decode($0, $1)) } }
     }

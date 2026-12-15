@@ -1,23 +1,19 @@
-# Homerun service API (provisional)
+# Homerun service API
 
-What the Mac's `HomerunServiceClient` calls on an owner's self-hosted Homerun service
-(NVMNovem/homerun-service, milestone M1.7). Provisional until that milestone; the client's tests pin
-the Mac's side. Every request carries `Authorization: Bearer <session>` from GitHub's device flow.
-The service checks that the signed-in user administers the org or repository, and never returns an
-installation token.
+The Mac talks to a Homerun service through `HomerunServiceClient` (runners) and `ServiceDeviceFlow`
+(sign-in). The contract lives with the service: [`Docs/API.md` in
+NVMNovem/homerun-service](https://github.com/NVMNovem/homerun-service/blob/main/Docs/API.md). Change
+both repositories together.
 
-A target is `{"owner": "NVMNovem"}` (organisation) or `{"owner": "vdk", "repository": "app"}`;
-in a query: `owner=…&repository=…`.
+By default the Mac uses Novem's shared service at `https://homerun.novem.international` with the
+public Homerun GitHub App. `homerun sign-in --service <address>` points it at a self-hosted one.
 
-| Call | Request | Answer |
-|---|---|---|
-| Mint a runner | `POST /v1/runners/jitconfig` `{target, name, labels, runner_group_id}` | 201 `{runner_id, encoded_jit_config}` |
-| One runner | `GET /v1/runners/{id}?target` | 200 `{id, name, status, busy}`, 404 when gone |
-| List runners | `GET /v1/runners?target` | 200 `{runners: [{id, name, status, busy}]}` |
-| Remove a runner | `DELETE /v1/runners/{id}?target` | 204, or 404 when gone |
-| Set a variable | `PUT /v1/variables/{name}` `{target, value}` | 204 |
-| Repository facts | `GET /v1/repositories/{owner}/{repo}` | 200 `{full_name, visibility, fork_pull_request_workflows}` |
-| Runner group | `GET /v1/orgs/{org}/runner-groups/{id}` | 200 `{id, name, allows_public_repositories}` |
-| Queued jobs | `GET /v1/queued-jobs?target` | 200 `{jobs: [{id, run_id, labels}]}` (replaced by pushed events over WebSocket in M1.7) |
+What the Mac relies on:
 
-401: the session is invalid (sign in again). 403: the user is not an admin of the target.
+- **Sign-in** is GitHub's device flow through the service (`/v1/device/start`, `/v1/device/poll`).
+  The agent keeps the device code and the session; the CLI and the app only see the user code.
+  `homerun sign-out` calls `DELETE /v1/session`.
+- **Minting** sends `allow_public_repository: true` only for a repository the person allowed with a
+  typed confirmation (`publicRepositoryOverrides`). The service refuses public repositories
+  otherwise, even if the Mac's own gate were bypassed.
+- A session must not cross the network in the clear: the address is https, or http on localhost.

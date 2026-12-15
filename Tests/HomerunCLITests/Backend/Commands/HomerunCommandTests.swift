@@ -28,6 +28,11 @@ import Testing
         #expect((try? HomerunCommand.parseAsRoot(["setup", "--repo", "a/b", "--repo", "a/c", "--image", "/i"])) != nil)
     }
 
+    @Test func signInRefusesAnAddressWithoutTLS() {
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["sign-in", "--service", "http://homerun.example.com"]) }
+        #expect((try? HomerunCommand.parseAsRoot(["sign-in", "--service", "http://localhost:8080"])) != nil)
+    }
+
     @Test func theTokenIsNeverACommandLineArgument() {
         #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["token", "set", "github_pat_X"]) }
         #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["token", "set", "--token", "github_pat_X"]) }
@@ -35,7 +40,8 @@ import Testing
 
     @Test func everyCommandParses() throws {
         for args in [["status"], ["status", "--json"], ["start"], ["stop"], ["stop", "--now"], ["doctor"],
-                     ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["token", "set"]] {
+                     ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["token", "set"],
+                     ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"]] {
             _ = try HomerunCommand.parseAsRoot(args)
         }
     }
@@ -52,6 +58,37 @@ import Testing
         #expect(service.registrations == 1)
         #expect(await agent.started == 0)   // no token yet
         #expect(output.text.contains("homerun token set"))
+        #expect(output.text.contains("homerun sign-in"))
+    }
+
+    @Test func signInUsesNovemsSharedServiceByDefaultAndShowsTheCode() async throws {
+        try await run(["sign-in"])
+        #expect(await agent.signInServices == [URL(string: "https://homerun.novem.international")!])
+        #expect(output.text.contains("https://github.com/login/device"))
+        #expect(output.text.contains("ABCD-1234"))
+        #expect(output.text.contains("as vdkdamian"))
+        #expect(output.text.contains("homerun setup"))
+        #expect(service.registrations == 1)
+        #expect(await agent.started == 0)   // nothing set up to serve yet
+    }
+
+    @Test func signInToYourOwnServiceStartsServingWhenSetUp() async throws {
+        await agent.setStored(PoolConfiguration(scope: .repositories(["vdk/app"]), environments: []))
+        try await run(["sign-in", "--service", "https://homerun.example.com"])
+        #expect(await agent.signInServices == [URL(string: "https://homerun.example.com")!])
+        #expect(await agent.started == 1)
+    }
+
+    @Test func aFailedSignInSaysWhy() async throws {
+        await agent.setSignInError("The sign-in code expired.")
+        await #expect(throws: (any Error).self) { try await run(["sign-in"]) }
+        #expect(output.errors.joined().contains("expired"))
+    }
+
+    @Test func signOut() async throws {
+        try await run(["sign-out"])
+        #expect(await agent.signOuts == 1)
+        #expect(output.text.contains("Signed out"))
     }
 
     @Test func setupForAnOrganisationStartsWhenATokenExists() async throws {

@@ -5,9 +5,10 @@ import Testing
 @Suite struct RunnerPoolTests {
     func pool(_ scope: RunnerScope, _ envs: [RunnerEnvironment] = [environment()], memory: UInt64 = 16,
               registry: FakeRegistry, host: FakeHost, fallback: FallbackVariable? = nil,
-              idleRecycle: Int = 3600, collect: StatusLog? = nil) -> RunnerPool {
+              idleRecycle: Int = 3600, collect: StatusLog? = nil, publicOverrides: [String] = []) -> RunnerPool {
         RunnerPool(configuration: PoolConfiguration(scope: scope, environments: envs, idleRecycleSeconds: idleRecycle,
-                                                    pollSeconds: 1, fallbackVariable: fallback),
+                                                    pollSeconds: 1, publicRepositoryOverrides: publicOverrides,
+                                                    fallbackVariable: fallback),
                    registry: registry, host: host, budget: MemoryBudget(installedBytes: memory * gib),
                    machineID: "mac1", sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
                    onStatus: { collect?.add($0) })
@@ -98,6 +99,23 @@ import Testing
         let task = Task { await pool(Self.org, registry: registry, host: host, collect: log).run() }
         #expect(await eventually { log.problems.contains { $0.contains("allows public repositories") } })
         #expect(await registry.registered.isEmpty)
+        task.cancel(); await task.value
+    }
+
+    @Test func anOverriddenPublicRepositoryTellsTheRegistry() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let oss = RunnerTarget.repository(owner: "vdk", name: "oss"), app = RunnerTarget.repository(owner: "vdk", name: "app")
+        await registry.setRepository(RepositoryFacts(fullName: "vdk/oss", visibility: .public))
+        await registry.setQueued([QueuedJob(id: 1, runID: 1, labels: ["self-hosted"], target: oss)], at: oss)
+        await registry.setQueued([QueuedJob(id: 2, runID: 2, labels: ["self-hosted"], target: app)], at: app)
+        let task = Task {
+            await pool(.repositories(["vdk/oss", "vdk/app"]), memory: 32, registry: registry, host: host,
+                       publicOverrides: ["VDK/OSS"]).run()
+        }
+        #expect(await eventually { await registry.registered.count == 2 })
+        let registered = await registry.registered
+        #expect(registered.first { $0.target == oss }?.allowPublic == true)
+        #expect(registered.first { $0.target == app }?.allowPublic == false)
         task.cancel(); await task.value
     }
 
