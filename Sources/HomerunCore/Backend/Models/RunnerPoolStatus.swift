@@ -19,15 +19,18 @@ public struct RunnerSnapshot: Sendable, Equatable, Codable {
     public var state: RunnerState
     public var memoryBytes: UInt64
     public var startedAt: Date
+    /// The running job's name, as the runner prints it ("Running job: build"); nil until a job starts.
+    public var job: String?
 
     public init(name: String, environment: String, target: String, state: RunnerState,
-                memoryBytes: UInt64, startedAt: Date) {
+                memoryBytes: UInt64, startedAt: Date, job: String? = nil) {
         self.name = name
         self.environment = environment
         self.target = target
         self.state = state
         self.memoryBytes = memoryBytes
         self.startedAt = startedAt
+        self.job = job
     }
 }
 

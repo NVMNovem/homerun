@@ -30,9 +30,10 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Library/LaunchAgents" "$OUT/Conten
 cp "$BIN/HomerunApp" "$BIN/homerun" "$BIN/homerund" "$BIN/homerun-vm" "$OUT/Contents/MacOS/"
 cp Resources/LaunchAgents/com.novem.homerun.agent.plist "$OUT/Contents/Library/LaunchAgents/"
 # The Icon Composer icon compiles to Assets.car (light, dark and tinted layers) plus Homerun.icns for
-# places that still read a flat icon. There is no Xcode project, so actool runs here.
-xcrun actool Resources/AppIcon/Homerun.icon --compile "$OUT/Contents/Resources" \
-	--app-icon Homerun --include-all-app-icons --platform macosx --target-device mac \
+# places that still read a flat icon. There is no Xcode project, so actool runs here. Colors.xcassets
+# holds the accent colour (Homerun teal), which the sidebar and system controls use.
+xcrun actool Resources/AppIcon/Homerun.icon Resources/Colors.xcassets --compile "$OUT/Contents/Resources" \
+	--app-icon Homerun --accent-color AccentColor --include-all-app-icons --platform macosx --target-device mac \
 	--minimum-deployment-target 26.0 --output-partial-info-plist "$(mktemp -t homerun-icon)" \
 	--output-format human-readable-text --errors --warnings
 cat > "$OUT/Contents/Info.plist" <<PLIST
@@ -45,6 +46,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 	<key>CFBundleExecutable</key><string>HomerunApp</string>
 	<key>CFBundleIconName</key><string>Homerun</string>
 	<key>CFBundleIconFile</key><string>Homerun</string>
+	<key>NSAccentColorName</key><string>AccentColor</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>CFBundleVersion</key><string>${BUILD}</string>

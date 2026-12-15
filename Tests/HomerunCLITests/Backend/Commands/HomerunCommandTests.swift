@@ -175,14 +175,14 @@ import Testing
         await agent.setStatus(RunnerPoolStatus(
             serving: true,
             runners: [RunnerSnapshot(name: "homerun-a-1", environment: "default", target: "vdk/app", state: .busy,
-                                     memoryBytes: 8 * .gibibyte, startedAt: started)],
+                                     memoryBytes: 8 * .gibibyte, startedAt: started, job: "build")],
             budgetBytes: 10 * .gibibyte, usedBytes: 8 * .gibibyte, problem: nil,
             warnings: ["The GitHub token expires in 3 days."]))
         try await run(["status"])
         #expect(output.lines.first == "Serving. 1 of 1 runner(s) busy.")
         #expect(output.text.contains("Memory: 8 GB of 10 GB"))
         #expect(output.text.contains("Warning: The GitHub token expires in 3 days."))
-        #expect(output.text.contains("homerun-a-1  busy  default  vdk/app  5 min"))
+        #expect(output.text.contains("homerun-a-1  busy  default  vdk/app  5 min  job \"build\""))
     }
 
     @Test func statusJSONDecodes() async throws {
