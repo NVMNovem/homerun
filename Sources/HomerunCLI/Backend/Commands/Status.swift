@@ -40,7 +40,7 @@ struct Start: AsyncParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Start serving.")
     func run() async throws {
         let env = CLIEnvironment.current
-        if !env.service.isRegistered { try env.service.register() }
+        try await ensureAgent(env)
         do { try await env.connection.start() } catch { throw fail("\(error)") }
         env.output.line("Serving.")
     }

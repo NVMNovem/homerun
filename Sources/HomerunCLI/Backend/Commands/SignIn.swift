@@ -28,9 +28,7 @@ struct SignIn: AsyncParsableCommand {
     func run() async throws {
         let env = CLIEnvironment.current
         let url = service.flatMap(URL.init(string:)) ?? ServiceAccount.sharedService
-        if !env.service.isRegistered {
-            do { try env.service.register() } catch { throw fail("could not register the agent with launchd: \(error)") }
-        }
+        try await ensureAgent(env)
         let signIn: ServiceSignIn
         do { signIn = try await env.connection.startServiceSignIn(service: url) } catch { throw fail("\(error)") }
         env.output.line("Open \(signIn.verificationURI.absoluteString) and enter \(signIn.userCode)")
