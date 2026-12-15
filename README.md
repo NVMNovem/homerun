@@ -1,5 +1,10 @@
 # Homerun
 
+[![CI](https://github.com/NVMNovem/homerun/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/NVMNovem/homerun/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138.svg?logo=swift&logoColor=white)
+![macOS 26 on Apple silicon](https://img.shields.io/badge/macOS-26%20%C2%B7%20Apple%20silicon-000000.svg?logo=apple)
+
 Self-hosted GitHub Actions runners on your Apple silicon Mac. Every job gets a fresh Linux VM
 (Apple's [Containerization](https://github.com/apple/containerization) package, in process), which is
 thrown away after the job. No Docker. GitHub access comes from the Homerun GitHub App through
