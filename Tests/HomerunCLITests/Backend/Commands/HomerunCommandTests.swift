@@ -19,6 +19,9 @@ import Testing
 
     @Test func setupNeedsExactlyOneScope() {
         #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--image", "/i"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--repo", "a/b", "--image", "/i", "--swift", "6.3"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--repo", "a/b", "--swift", "5.9"]) }
+        #expect((try? HomerunCommand.parseAsRoot(["setup", "--org", "o", "--runner-group", "3"])) != nil)
         #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["setup", "--org", "o", "--image", "/i"]) }
         #expect(throws: (any Error).self) {
             try HomerunCommand.parseAsRoot(["setup", "--org", "o", "--runner-group", "3", "--repo", "a/b", "--image", "/i"])
@@ -59,6 +62,15 @@ import Testing
         #expect(await agent.started == 0)   // no token yet
         #expect(output.text.contains("homerun token set"))
         #expect(output.text.contains("homerun sign-in"))
+    }
+
+    @Test func setupWithoutAnImageLetsHomerunBuildOne() async throws {
+        await agent.setFacts(SystemFacts(memoryBytes: 16 * .gibibyte, credential: .service))
+        try await run(["setup", "--org", "NVMNovem", "--runner-group", "3", "--swift", "6.2.4", "--swift", "6.3"])
+        let stored = try #require(await agent.stored)
+        #expect(stored.environments.first?.recipe?.swiftVersions == ["6.2.4", "6.3"])
+        #expect(stored.environments.first?.hasImage == false)
+        #expect(output.text.contains("homerun environments"))
     }
 
     @Test func signInUsesNovemsSharedServiceByDefaultAndShowsTheCode() async throws {

@@ -29,7 +29,11 @@ let agent = HomerunAgent(.init(
     facts: { MacSystemFacts.gather(paths: paths) },
     readLog: { runner, lines in try log.tail(runner: runner, lines: lines) },
     serviceAccountFile: ServiceAccountFile(url: paths.serviceAccount),
-    log: log.write))
+    log: log.write,
+    imageBuild: .init(
+        paths: .init(images: paths.images, downloads: paths.downloads, builds: paths.builds, logs: paths.logs,
+                     kernel: paths.kernel, initfs: paths.initfs, store: paths.store),
+        backend: MacImageBuildBackend(paths: paths, host: host, log: log.write))))
 
 let server = AgentXPCServer(agent: agent, log: log.write)
 server.resume()

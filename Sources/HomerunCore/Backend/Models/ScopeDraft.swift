@@ -13,26 +13,22 @@ public struct ScopeDraft: Sendable, Equatable {
     public var runnerGroup: String
     /// One `OWNER/NAME` per line (commas and spaces also separate).
     public var repositories: String
-    /// The golden ext4 image of the default environment.
-    public var imagePath: String
 
     public init(kind: Kind = .organization, organization: String = "", runnerGroup: String = "",
-                repositories: String = "", imagePath: String = "") {
+                repositories: String = "") {
         self.kind = kind
         self.organization = organization
         self.runnerGroup = runnerGroup
         self.repositories = repositories
-        self.imagePath = imagePath
     }
 
     /// Fills the form from what is set up now, to change it.
     public init(_ configuration: PoolConfiguration) {
-        let image = configuration.defaultEnvironment?.rootfs ?? ""
         switch configuration.scope {
         case let .organization(name, group):
-            self.init(kind: .organization, organization: name, runnerGroup: String(group), imagePath: image)
+            self.init(kind: .organization, organization: name, runnerGroup: String(group))
         case let .repositories(list):
-            self.init(kind: .repositories, repositories: list.joined(separator: "\n"), imagePath: image)
+            self.init(kind: .repositories, repositories: list.joined(separator: "\n"))
         }
     }
 
@@ -56,7 +52,6 @@ public struct ScopeDraft: Sendable, Equatable {
             if list.isEmpty { return "Enter at least one repository as OWNER/NAME." }
             if let bad = list.first(where: { RunnerTarget(repository: $0) == nil }) { return "\(bad) is not OWNER/NAME." }
         }
-        if imagePath.trimmingCharacters(in: .whitespaces).isEmpty { return "Choose the runner image." }
         return nil
     }
 
@@ -71,25 +66,19 @@ public struct ScopeDraft: Sendable, Equatable {
         }
     }
 
-    /// The configuration to save. Keeps everything else of `existing` (sizes, labels, extra
-    /// environments, overrides); a first setup gets one default environment sized for this Mac.
-    public func configuration(existing: PoolConfiguration?, budget: MemoryBudget) -> PoolConfiguration? {
+    /// The configuration to save. Keeps everything else of `existing`; a first setup gets one
+    /// default environment sized for this Mac, whose image Homerun builds with `swift`.
+    public func configuration(existing: PoolConfiguration?, budget: MemoryBudget, swift: String) -> PoolConfiguration? {
         guard let scope else { return nil }
-        let image = imagePath.trimmingCharacters(in: .whitespaces)
-        guard var configuration = existing else {
-            let size = budget.defaultLinuxVM
-            return PoolConfiguration(scope: scope, environments: [
-                RunnerEnvironment(name: "default", rootfs: image, cpus: size.cpus, memoryBytes: size.memoryBytes),
-            ])
+        if var configuration = existing {
+            configuration.scope = scope
+            return configuration
         }
-        configuration.scope = scope
-        if let index = configuration.environments.firstIndex(where: \.isDefault) ?? configuration.environments.indices.first {
-            configuration.environments[index].rootfs = image
-        } else {
-            let size = budget.defaultLinuxVM
-            configuration.environments = [RunnerEnvironment(name: "default", rootfs: image, cpus: size.cpus, memoryBytes: size.memoryBytes)]
-        }
-        return configuration
+        let size = budget.defaultLinuxVM
+        return PoolConfiguration(scope: scope, environments: [
+            RunnerEnvironment(name: "default", rootfs: "", cpus: size.cpus, memoryBytes: size.memoryBytes,
+                              recipe: EnvironmentRecipe(swiftVersions: [swift])),
+        ])
     }
 
     /// Shown next to the form, so nobody serves something they did not mean to.

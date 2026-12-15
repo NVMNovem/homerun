@@ -41,15 +41,27 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     public var problem: String?
     /// Warnings that do not stop serving (token expiring, fork PRs allowed, foreign runners).
     public var warnings: [String]
+    /// Image builds since the agent started, the running one with its live steps.
+    public var builds: [ImageBuild]
+    /// 0...1 while the Linux kernel downloads (the first run), else nil.
+    public var kernelProgress: Double?
 
     public init(serving: Bool = false, runners: [RunnerSnapshot] = [], budgetBytes: UInt64 = 0,
-                usedBytes: UInt64 = 0, problem: String? = nil, warnings: [String] = []) {
+                usedBytes: UInt64 = 0, problem: String? = nil, warnings: [String] = [],
+                builds: [ImageBuild] = [], kernelProgress: Double? = nil) {
         self.serving = serving
         self.runners = runners
         self.budgetBytes = budgetBytes
         self.usedBytes = usedBytes
         self.problem = problem
         self.warnings = warnings
+        self.builds = builds
+        self.kernelProgress = kernelProgress
+    }
+
+    /// The build of `environment` that is queued or running, if any.
+    public func activeBuild(_ environment: String) -> ImageBuild? {
+        builds.first { $0.environment == environment && !$0.phase.isFinished }
     }
 
     public var busyCount: Int { runners.filter { $0.state == .busy }.count }

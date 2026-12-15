@@ -22,6 +22,14 @@ public protocol AgentConnection: Sendable {
     /// Ends the session on the service and forgets it here.
     func signOutOfService() async throws
     func systemFacts() async throws -> SystemFacts
+    /// Builds an environment's image again from its recipe, in the background. Progress is in
+    /// ``RunnerPoolStatus/builds``; the log is `logs(runner: "build-<environment>")`.
+    func buildImage(environment: String) async throws
+    /// Cancels a queued or running build. The previous image keeps serving.
+    func cancelImageBuild(environment: String) async throws
+    /// Downloads the Linux kernel for job VMs if it is missing. Returns when it is in place;
+    /// progress is in ``RunnerPoolStatus/kernelProgress``.
+    func installKernel() async throws
     /// The last `lines` lines of the agent's log, or of one runner's console output.
     func logs(runner: String?, lines: Int) async throws -> String
 }

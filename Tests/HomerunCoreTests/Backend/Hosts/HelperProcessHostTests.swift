@@ -105,4 +105,48 @@ import Testing
         #expect(await host.removeLeftovers() == 2)
         #expect(await host.removeLeftovers() == 0)
     }
+
+    final class Output: @unchecked Sendable {
+        let lock = NSLock(); var text = ""
+        func add(_ s: String) { lock.withLock { text += s } }
+        var all: String { lock.withLock { text } }
+    }
+
+    @Test func provisionPassesTheRequestOnStdinAndStreamsOutput() async throws {
+        let host = try makeHost(script: """
+            read -r request
+            echo "$request" > "\(dir.path)/provision.json"
+            echo "$@" > "\(dir.path)/argv.txt"
+            echo "== 10:00:00 apt packages"
+            echo "helper log" >&2
+            exit 3
+            """)
+        let request = ProvisionRequest(name: "b", baseImage: "ubuntu", shareDirectory: "/s", script: "setup.sh",
+                                       output: "/o.ext4", vmDirectory: "/v", kernel: "/k", initfs: "/i", store: "/st")
+        let output = Output()
+        let code = try await host.provision(request, output: output.add)
+        #expect(code == 3)
+        #expect(output.all.contains("== 10:00:00 apt packages"))
+        #expect(output.all.contains("helper log"))
+        let read = { (f: String) in (try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+        #expect(read("argv.txt") == "provision\n")
+        #expect(try JSONDecoder().decode(ProvisionRequest.self, from: Data(read("provision.json").utf8)) == request)
+    }
+
+    @Test func cancellingAProvisionStopsTheHelper() async throws {
+        let host = try makeHost(script: """
+            trap 'echo stopped > "\(dir.path)/stopped"; exit 143' TERM
+            read -r request
+            echo started
+            while true; do sleep 0.05; done
+            """)
+        let request = ProvisionRequest(name: "b", baseImage: "ubuntu", shareDirectory: "/s", script: "setup.sh",
+                                       output: "/o.ext4", vmDirectory: "/v", kernel: "/k", initfs: "/i", store: "/st")
+        let output = Output()
+        let task = Task { try await host.provision(request, output: output.add) }
+        #expect(await eventually { output.all.contains("started") })
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(await eventually { FileManager.default.fileExists(atPath: dir.appendingPathComponent("stopped").path) })
+    }
 }

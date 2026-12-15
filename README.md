@@ -44,7 +44,7 @@ jobs:
 ```sh
 curl -fsSL https://homerun.novem.international/install | bash
 homerun sign-in          # Novem's shared service; install the Homerun App on your org or repos first
-homerun setup --org YourOrg --runner-group 3 --image ~/path/to/golden.ext4
+homerun setup --org YourOrg --runner-group 3      # builds the default image in the background
 homerun status
 ```
 
@@ -53,8 +53,10 @@ opens the app, which walks you through the rest; run it again to update. The CLI
 a headless Mac. The preview is built from `main` by CI, ad-hoc signed and not notarized.
 `homerun token set` (a fine-grained token, read without echo) works instead of `sign-in`.
 
-Homerun does not build the kernel and the runner image yet; see
-[Docs/ManualTests/README.md](Docs/ManualTests/README.md). To build from source instead:
+Homerun downloads the Linux kernel (Kata Containers' guest kernel, checksummed) and builds each
+environment's image on the Mac: stock Ubuntu 24.04, the GitHub runner and the Swift toolchains you
+pick, plus your own packages and script, in a build VM. New jobs switch to a new image when it is
+ready; running jobs finish on the old one. To build from source instead:
 `Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
 
 ## Layout

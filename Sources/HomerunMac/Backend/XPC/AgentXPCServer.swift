@@ -84,5 +84,14 @@ public final class AgentXPCServer: NSObject, NSXPCListenerDelegate, @unchecked S
                 do { reply(try await self.agent.logs(runner: runner, lines: lines), nil) } catch { reply(nil, "\(error)") }
             }
         }
+        func buildImage(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
+            done(reply) { try await self.agent.buildImage(environment: environment) }
+        }
+        func cancelImageBuild(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
+            done(reply) { try await self.agent.cancelImageBuild(environment: environment) }
+        }
+        func installKernel(reply: @escaping @Sendable (String?) -> Void) {
+            done(reply) { try await self.agent.installKernel() }
+        }
     }
 }

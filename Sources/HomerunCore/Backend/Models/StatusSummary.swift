@@ -58,6 +58,10 @@ public struct StatusSummary: Sendable, Equatable {
             return StatusSummary(tone: .working, title: busy == 1 ? "Running 1 job" : "Running \(busy) jobs",
                                  detail: memory, symbolName: "play.circle.fill")
         }
+        if let build = status.builds.first(where: { !$0.phase.isFinished }) {
+            return StatusSummary(tone: .working, title: "Building the \(build.environment) image",
+                                 detail: build.detail, symbolName: "hammer.circle")
+        }
         let waiting: String
         switch configuration.scope {
         case let .organization(name, _):

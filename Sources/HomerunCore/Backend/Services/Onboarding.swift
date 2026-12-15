@@ -7,27 +7,27 @@ public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
     /// This Mac cannot run Homerun (not Apple silicon, older macOS, too little memory or disk, a
     /// broken install). Nothing can be done in the app; the checks say why.
     case systemCheck
-    /// The Linux kernel for job VMs is missing.
-    case kernel
     /// The agent is not registered with launchd, waits for approval in Login Items, or does not
     /// answer.
     case agent
+    /// The Linux kernel for job VMs is missing; the agent downloads it.
+    case kernel
     /// No GitHub access yet: sign in to a Homerun service, or paste a fine-grained token.
     case github
-    /// Nothing to serve yet: an organisation and runner group, or repositories, plus the image.
+    /// Nothing to serve yet: an organisation and runner group, or repositories.
     case scope
-    /// Set up, but an environment's image is gone.
+    /// Set up, but an environment has no image yet (the first build) or its image is gone.
     case image
     case done
 
     public var title: String {
         switch self {
         case .systemCheck: "Check this Mac"
-        case .kernel: "Linux kernel"
         case .agent: "Background agent"
+        case .kernel: "Linux kernel"
         case .github: "Connect GitHub"
         case .scope: "Choose what to serve"
-        case .image: "Runner image"
+        case .image: "Build the runner image"
         case .done: "Done"
         }
     }
@@ -46,8 +46,8 @@ public enum Onboarding {
     public static func step(localFacts: SystemFacts, agentFacts: SystemFacts?, agentRegistered: Bool,
                             configuration: PoolConfiguration?) -> OnboardingStep {
         if !blockers(localFacts).isEmpty { return .systemCheck }
-        if !localFacts.kernelPresent { return .kernel }
         guard agentRegistered, let agentFacts else { return .agent }
+        if !localFacts.kernelPresent { return .kernel }
         if agentFacts.credential == .none { return .github }
         guard configuration != nil else { return .scope }
         if agentFacts.environments.values.contains(false) { return .image }
@@ -60,11 +60,10 @@ public enum Onboarding {
     }
 
     /// The steps a person sees in the first run's progress list. The system check is only shown
-    /// when it fails; image only when an image went missing after setup.
+    /// when it fails.
     public static func visibleSteps(current: OnboardingStep) -> [OnboardingStep] {
-        var steps: [OnboardingStep] = [.kernel, .agent, .github, .scope]
+        var steps: [OnboardingStep] = [.agent, .kernel, .github, .scope, .image]
         if current == .systemCheck { steps.insert(.systemCheck, at: 0) }
-        if current == .image { steps.append(.image) }
         return steps
     }
 }

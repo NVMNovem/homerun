@@ -26,12 +26,24 @@ public struct ConfigurationFile: Sendable {
         try FileManager.default.moveItem(at: temp, to: url)
     }
 
+    /// Environment names become a label (`homerun-<name>`) and file names.
+    public static func isEnvironmentName(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, ("a"..."z").contains(first), name.count <= 32 else { return false }
+        return name.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+    }
+
     /// Problems a person must fix before serving, or nil.
     public static func problem(in configuration: PoolConfiguration) -> String? {
         if configuration.environments.isEmpty { return "no environment is configured" }
         if configuration.environments.filter(\.isDefault).count > 1 { return "more than one default environment" }
         if Set(configuration.environments.map { $0.name.lowercased() }).count != configuration.environments.count {
             return "two environments share a name"
+        }
+        if let bad = configuration.environments.first(where: { !Self.isEnvironmentName($0.name) }) {
+            return "\(bad.name) is not an environment name (lowercase letters, digits and dashes)"
+        }
+        if let bad = configuration.environments.first(where: { $0.recipe?.problem != nil }) {
+            return "\(bad.name): \(bad.recipe!.problem!)"
         }
         switch configuration.scope {
         case let .organization(name, group):

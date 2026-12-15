@@ -85,12 +85,84 @@ public struct HelperProcessHost: VirtualMachineHost {
         return machine
     }
 
+    /// Runs one image build in a `homerun-vm provision` helper: the request goes over stdin, the
+    /// helper's output (the setup script's, then its own) comes to `output` in order. Cancelling
+    /// the calling task stops the helper, which stops the VM and deletes the unfinished image.
+    public func provision(_ request: ProvisionRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+        let process = Process()
+        process.executableURL = paths.helper
+        process.arguments = ["provision"]
+        let stdin = Pipe(), stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = stdout
+        let exit = ExitBox()
+        let reader = stdout.fileHandleForReading
+        let lock = NSLock()
+        reader.readabilityHandler = { handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
+            lock.withLock { output(String(decoding: data, as: UTF8.self)) }
+        }
+        process.terminationHandler = { p in exit.set(p.terminationStatus) }
+        do { try process.run() } catch {
+            reader.readabilityHandler = nil
+            throw HomerunError.host("cannot start \(paths.helper.path): \(error)")
+        }
+        var payload = try JSONEncoder().encode(request)
+        payload.append(0x0A)
+        try stdin.fileHandleForWriting.write(contentsOf: payload)
+        try? stdin.fileHandleForWriting.close()
+
+        let grace = stopGrace
+        let code = await withTaskCancellationHandler {
+            await exit.wait()
+        } onCancel: {
+            process.terminate()
+            Task {
+                try? await Task.sleep(for: grace)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
+        // Whatever the handler had not read yet.
+        reader.readabilityHandler = nil
+        let rest = reader.readDataToEndOfFile()
+        if !rest.isEmpty { lock.withLock { output(String(decoding: rest, as: UTF8.self)) } }
+        try Task.checkCancellation()
+        return code
+    }
+
     public func removeLeftovers() async -> Int {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: paths.vms, includingPropertiesForKeys: nil) else { return 0 }
         var removed = 0
         for item in items where (try? fm.removeItem(at: item)) != nil { removed += 1 }
         return removed
+    }
+}
+
+/// A process's exit code, waited for by any number of tasks.
+final class ExitBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var code: Int32?
+    private var waiters: [CheckedContinuation<Int32, Never>] = []
+
+    func set(_ value: Int32) {
+        let pending: [CheckedContinuation<Int32, Never>] = lock.withLock {
+            code = value
+            defer { waiters = [] }
+            return waiters
+        }
+        pending.forEach { $0.resume(returning: value) }
+    }
+
+    func wait() async -> Int32 {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if let code { lock.unlock(); continuation.resume(returning: code) } else {
+                waiters.append(continuation); lock.unlock()
+            }
+        }
     }
 }
 

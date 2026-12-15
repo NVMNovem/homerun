@@ -22,6 +22,10 @@ public struct HomerunPaths: Sendable {
     public var vms: URL { root.appendingPathComponent("vms") }
     public var logs: URL { root.appendingPathComponent("logs") }
     public var images: URL { root.appendingPathComponent("images") }
+    /// Download cache for image builds (runner, Swift toolchains, the kernel archive).
+    public var downloads: URL { root.appendingPathComponent("downloads") }
+    /// Working directories of running image builds.
+    public var builds: URL { root.appendingPathComponent("builds") }
     /// Containerization's OCI image store (the vminit image).
     public var store: URL { root.appendingPathComponent("store") }
     public var kernel: URL { root.appendingPathComponent("kernel/vmlinux") }

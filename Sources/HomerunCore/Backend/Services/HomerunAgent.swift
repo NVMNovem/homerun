@@ -20,6 +20,8 @@ public actor HomerunAgent: AgentConnection {
         public var transport: any HTTPTransport
         public var log: @Sendable (String) -> Void
         public var sleep: RunnerPool.Sleep
+        /// Where and how environment images are built. Nil: this agent does not build images.
+        public var imageBuild: ImageBuildSetup?
 
         public init(configurationFile: ConfigurationFile, credentials: any CredentialStore, host: any VirtualMachineHost,
                     budget: MemoryBudget, machineID: String,
@@ -27,7 +29,9 @@ public actor HomerunAgent: AgentConnection {
                     facts: @escaping @Sendable () -> SystemFacts, readLog: @escaping @Sendable (String?, Int) throws -> String,
                     serviceAccountFile: ServiceAccountFile? = nil, transport: any HTTPTransport = URLSessionTransport(),
                     log: @escaping @Sendable (String) -> Void = { _ in },
-                    sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) }) {
+                    sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) },
+                    imageBuild: ImageBuildSetup? = nil) {
+            self.imageBuild = imageBuild
             self.configurationFile = configurationFile
             self.credentials = credentials
             self.host = host
@@ -58,7 +62,18 @@ public actor HomerunAgent: AgentConnection {
         }
     }
 
+    public struct ImageBuildSetup: Sendable {
+        public var paths: ImageBuilder.Paths
+        public var backend: any ImageBuildBackend
+
+        public init(paths: ImageBuilder.Paths, backend: any ImageBuildBackend) {
+            self.paths = paths
+            self.backend = backend
+        }
+    }
+
     private let deps: Dependencies
+    private var builder: ImageBuilder?
     private var pool: RunnerPool?
     private var poolTask: Task<Void, Never>?
     private var lastProblem: String?
@@ -76,12 +91,18 @@ public actor HomerunAgent: AgentConnection {
     // MARK: AgentConnection
 
     public func status() async throws -> RunnerPoolStatus {
+        var status: RunnerPoolStatus
         if let pool {
-            var status = await pool.status
+            status = await pool.status
             if let expiry = tokenExpiry, let warning = TokenExpiry.warning(expiresAt: expiry) { status.warnings.append(warning) }
-            return status
+        } else {
+            status = RunnerPoolStatus(serving: false, budgetBytes: deps.budget.budgetBytes, problem: lastProblem)
         }
-        return RunnerPoolStatus(serving: false, budgetBytes: deps.budget.budgetBytes, problem: lastProblem)
+        if let builder {
+            status.builds = await builder.status
+            status.kernelProgress = await builder.kernelProgress
+        }
+        return status
     }
 
     public func start() async throws {
@@ -108,6 +129,8 @@ public actor HomerunAgent: AgentConnection {
             await pool.run()
             await self?.poolEnded()
         }
+        // An environment whose image was never built (the first run) gets one now.
+        await startBuilds(configuration.environments.filter { $0.recipe != nil && !$0.hasImage })
     }
 
     public func stop(drain: Bool) async throws {
@@ -120,11 +143,114 @@ public actor HomerunAgent: AgentConnection {
 
     public func setConfiguration(_ configuration: PoolConfiguration) async throws {
         if let problem = ConfigurationFile.problem(in: configuration) { throw HomerunError.invalidConfiguration(problem) }
+        let previous = try? deps.configurationFile.load()
         try deps.configurationFile.save(configuration)
-        // A running pool keeps its settings; restart it so the new ones apply. Running jobs finish.
-        if poolTask != nil {
+        pruneImages(configuration.environments)
+        // Environments that are new, have no image, or whose recipe changed get a build.
+        await startBuilds(configuration.environments.filter { environment in
+            guard environment.recipe != nil else { return false }
+            let before = previous?.environments.first { $0.name == environment.name }
+            return !environment.hasImage || before?.recipe != environment.recipe
+        })
+        guard poolTask != nil, let pool else { return }
+        var same = configuration
+        same.environments = previous?.environments ?? []
+        if let previous, same == previous {
+            // Only environments changed: the pool takes them as it runs, no restart.
+            await pool.update(environments: configuration.environments)
+        } else {
+            // A running pool keeps its other settings; restart it. Running jobs finish first.
             try await stop(drain: true)
             try await start()
+        }
+    }
+
+    // MARK: Images
+
+    /// Builds `environment`'s image again from its recipe, in the background.
+    public func buildImage(environment name: String) async throws {
+        guard let environment = try deps.configurationFile.load()?.environments.first(where: { $0.name == name }) else {
+            throw HomerunError.invalidConfiguration("there is no environment \(name)")
+        }
+        guard environment.recipe != nil else {
+            throw HomerunError.refused("The \(name) image was made outside Homerun, so Homerun cannot rebuild it.")
+        }
+        guard let builder = imageBuilder() else { throw HomerunError.refused("This agent cannot build images.") }
+        await builder.build(environment)
+    }
+
+    public func cancelImageBuild(environment name: String) async throws {
+        await builder?.cancel(name)
+    }
+
+    public func installKernel() async throws {
+        guard let builder = imageBuilder() else { throw HomerunError.refused("This agent cannot download the kernel.") }
+        try await builder.installKernel()
+    }
+
+    private func startBuilds(_ environments: [RunnerEnvironment]) async {
+        guard !environments.isEmpty, let builder = imageBuilder() else { return }
+        for environment in environments where !(await builder.isBuilding(environment.name)) {
+            await builder.build(environment)
+        }
+    }
+
+    private func imageBuilder() -> ImageBuilder? {
+        if let builder { return builder }
+        guard let setup = deps.imageBuild else { return nil }
+        let facts = deps.facts
+        let made = ImageBuilder(
+            paths: setup.paths, backend: setup.backend,
+            hooks: .init(
+                reserve: { [weak self] bytes in await self?.reserveForBuild(bytes) ?? false },
+                release: { [weak self] in await self?.releaseBuildReservation() },
+                finished: { [weak self] name, rootfs, built in
+                    guard let self else { throw CancellationError() }
+                    return try await self.imageBuilt(name, rootfs: rootfs, built: built)
+                },
+                freeDiskBytes: { facts().freeDiskBytes }),
+            sleep: deps.sleep, log: deps.log)
+        builder = made
+        return made
+    }
+
+    private func reserveForBuild(_ bytes: UInt64) async -> Bool {
+        if let pool { return await pool.reserve(bytes) }
+        return deps.budget.fits(bytes, alreadyUsed: 0)
+    }
+
+    private func releaseBuildReservation() async {
+        await pool?.releaseReservation()
+    }
+
+    /// A build finished: new jobs use the new image, running jobs keep theirs.
+    private func imageBuilt(_ name: String, rootfs: String, built: BuiltImage) async throws -> [RunnerEnvironment] {
+        guard var configuration = try deps.configurationFile.load(),
+              let index = configuration.environments.firstIndex(where: { $0.name == name }) else {
+            throw HomerunError.refused("The \(name) environment was removed while its image was built.")
+        }
+        let old = configuration.environments[index].rootfs
+        configuration.environments[index].previousRootfs = old.isEmpty ? nil : old
+        configuration.environments[index].rootfs = rootfs
+        configuration.environments[index].built = built
+        try deps.configurationFile.save(configuration)
+        await pool?.update(environments: configuration.environments)
+        pruneImages(configuration.environments)
+        deps.log("\(name) now uses \(URL(fileURLWithPath: rootfs).lastPathComponent)")
+        return configuration.environments
+    }
+
+    /// Deletes built images no environment uses any more (``ImageRetention``). Only Homerun's own
+    /// images directory is touched.
+    private func pruneImages(_ environments: [RunnerEnvironment]) {
+        guard let directory = deps.imageBuild?.paths.images,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        let files = names.filter { $0.hasSuffix(".ext4") }.map { directory.appendingPathComponent($0).path }
+        for file in ImageRetention.removable(files: files, environments: environments) {
+            do {
+                try FileManager.default.removeItem(atPath: file)
+                deps.log("removed the unused image \(URL(fileURLWithPath: file).lastPathComponent)")
+            } catch { deps.log("could not remove \(file): \(error)") }
         }
     }
 
@@ -197,7 +323,7 @@ public actor HomerunAgent: AgentConnection {
         if let configuration {
             facts.configurationProblem = ConfigurationFile.problem(in: configuration)
             facts.environments = Dictionary(configuration.environments.map {
-                ($0.name, FileManager.default.fileExists(atPath: $0.rootfs))
+                ($0.name, $0.hasImage && FileManager.default.fileExists(atPath: $0.rootfs))
             }, uniquingKeysWith: { a, _ in a })
         } else {
             facts.configurationProblem = "Nothing is set up yet. Run `homerun setup`."

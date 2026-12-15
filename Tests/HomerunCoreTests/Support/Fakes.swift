@@ -42,6 +42,7 @@ actor FakeRegistry: RunnerRegistry {
 actor FakeHost: VirtualMachineHost {
     private(set) var machines: [FakeMachine] = []
     private(set) var jitConfigs: [String] = []
+    private(set) var startedEnvironments: [RunnerEnvironment] = []
     var leftovers = 0
     var startError: (any Error)?
 
@@ -52,6 +53,7 @@ actor FakeHost: VirtualMachineHost {
                onEvent: @escaping @Sendable (MachineEvent) -> Void) async throws -> any RunningMachine {
         if let startError { throw startError }
         jitConfigs.append(jitConfig.value)
+        startedEnvironments.append(environment)
         let machine = FakeMachine(name: name, environment: environment.name, onEvent: onEvent)
         machines.append(machine)
         return machine
