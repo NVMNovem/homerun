@@ -52,4 +52,5 @@ case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) echo "Add $BIN_DIR to your PATH:  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc && source ~/.zshrc" ;;
 esac
-echo "Next: homerun sign-in, then homerun setup (see homerun setup --help)."
+echo "Opening Homerun: it walks you through the rest. (Headless Mac? homerun sign-in, then homerun setup.)"
+open "$APP_DIR/Homerun.app" || true

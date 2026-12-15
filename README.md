@@ -11,13 +11,16 @@ thrown away after the job. No Docker. GitHub access comes from the Homerun GitHu
 Novem's shared Homerun service (`homerun sign-in`), your own
 [self-hosted service](https://github.com/NVMNovem/homerun-service), or a fine-grained token on the Mac.
 
-**Status: Phase 1 (core, agent and CLI; Linux jobs).** No app yet; that is Phase 2. Not released.
+**Status: Phase 2 in progress (the Mac app).** Not released.
 Requires an Apple silicon Mac on macOS 26.
 
 ## How it works
 
+- **Homerun.app** has a window (Overview, Jobs, Environments, GitHub, Settings) and a menu bar
+  extra. Its Dock icon shows only while the window is open. The first run sets everything up
+  without Terminal. Closing the window or quitting the app leaves the agent serving.
 - **homerund**, a per-user launch agent, is the only process that registers runners or starts VMs.
-  The CLI (and later the app) talks to it over XPC.
+  The app and the CLI talk to it over XPC.
 - **homerun-vm** runs one job's VM per process, so a crashing VM only takes down its own job. The
   JIT runner config reaches it over stdin and the VM's process environment: never a command line,
   never a file.
@@ -45,8 +48,9 @@ homerun setup --org YourOrg --runner-group 3 --image ~/path/to/golden.ext4
 homerun status
 ```
 
-The installer puts Homerun.app in `~/Applications` and a `homerun` command in `~/.local/bin`; run it
-again to update. The preview is built from `main` by CI, ad-hoc signed and not notarized.
+The installer puts Homerun.app in `~/Applications` and a `homerun` command in `~/.local/bin`, then
+opens the app, which walks you through the rest; run it again to update. The CLI lines above are for
+a headless Mac. The preview is built from `main` by CI, ad-hoc signed and not notarized.
 `homerun token set` (a fine-grained token, read without echo) works instead of `sign-in`.
 
 Homerun does not build the kernel and the runner image yet; see
@@ -57,9 +61,10 @@ Homerun does not build the kernel and the runner image yet; see
 
 | Module | Builds on | What |
 |---|---|---|
-| `HomerunCore` | macOS, Linux | Pool and scheduling, GitHub client (token and service), labels, safety gates, memory budget, agent logic, helper process host |
+| `HomerunCore` | macOS, Linux | Pool and scheduling, GitHub client (token and service), labels, safety gates, memory budget, agent logic, helper process host, the app's status summary and first-run steps |
 | `HomerunCLI` | macOS, Linux | `homerun` commands over an `AgentConnection` seam |
 | `HomerunMac` | macOS | Containerization VM, Keychain, XPC, SMAppService, system facts |
+| `HomerunApp` | macOS | The app: window, menu bar extra and first run (SwiftUI) |
 | `homerund`, `homerun-vm`, `homerun` | macOS | The agent, the VM helper, the CLI |
 
 ```sh
