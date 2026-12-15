@@ -1,13 +1,11 @@
 import HomerunCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The first run, without Terminal: this Mac's checks, the kernel, the background agent, GitHub
 /// and what to serve. Each step is done when the Mac's state says so, so it resumes after a quit.
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
-    @State private var choosingKernel = false
-    @State private var choosingImage = false
+    @State private var showingLog = false
 
     var body: some View {
         let current = model.onboardingStep
@@ -39,15 +37,6 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .fileImporter(isPresented: $choosingKernel, allowedContentTypes: [.item]) { result in
-            if case let .success(url) = result { model.installKernel(from: url) }
-        }
-        .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.item]) { result in
-            guard case let .success(url) = result, let configuration = model.configuration else { return }
-            var draft = ScopeDraft(configuration)
-            draft.imagePath = url.path
-            model.apply(draft)
-        }
     }
 
     @ViewBuilder private func content(_ step: OnboardingStep) -> some View {
@@ -58,13 +47,6 @@ struct OnboardingView: View {
                 Label(check.detail, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
             }
             checkAgain
-
-        case .kernel:
-            Text("Job VMs boot a small Linux kernel. Homerun does not ship one yet, so choose the `vmlinux` you built for the spikes, usually in ~/Library/Application Support/s1/kernel. Press ⌘⇧G in the file picker to type that path.")
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Choose the kernel…") { choosingKernel = true }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.working)
 
         case .agent:
             Text("Homerun runs jobs from a small background agent. It starts at login and keeps serving when this window or the app is closed.")
@@ -83,6 +65,17 @@ struct OnboardingView: View {
                     .disabled(model.working)
             }
 
+        case .kernel:
+            Text("Job VMs boot a small Linux kernel: the one Apple's Containerization is tested with, from the Kata Containers project. Homerun downloads it once (a 290 MB archive, of which 15 MB is kept) and checks its checksum.")
+                .fixedSize(horizontal: false, vertical: true)
+            if let progress = model.status?.kernelProgress {
+                ProgressView(value: progress) { Text("Downloading the kernel…") }
+            } else {
+                Button("Download the kernel") { model.installKernel() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.working)
+            }
+
         case .github:
             Text("Homerun needs to register runners on GitHub. Signing in to Novem's shared Homerun service is the easy way: this Mac gets one-job runner configurations and never holds a GitHub key.")
                 .fixedSize(horizontal: false, vertical: true)
@@ -93,11 +86,28 @@ struct OnboardingView: View {
 
         case .image:
             let missing = (model.agentFacts?.environments ?? [:]).filter { !$0.value }.keys.sorted()
-            Text("The image of \(missing.joined(separator: ", ")) is gone. Choose it again to keep serving.")
-            if missing.contains(model.configuration?.defaultEnvironment?.name ?? "") {
-                Button("Choose the image…") { choosingImage = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.working)
+            ForEach(missing, id: \.self) { name in
+                if let build = model.build(name) {
+                    Text(build.phase.isFinished ? "The \(name) image:" : "Homerun builds the \(name) image now: Ubuntu 24.04, the GitHub runner and Swift. The first build takes about ten minutes, most of it downloads.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    BuildProgressView(build: build, showingLog: $showingLog)
+                    if build.phase == .failed || build.phase == .cancelled {
+                        Button("Try again") { model.rebuild(name) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(model.working)
+                    }
+                    if showingLog { BuildLogView(environment: name) }
+                } else if model.configuration?.environments.first(where: { $0.name == name })?.recipe != nil {
+                    Text("The \(name) image is not built yet.")
+                    Button("Build it") { model.rebuild(name) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.working)
+                } else {
+                    Text("The image of \(name) is gone. Let Homerun build one instead.")
+                    Button("Build it with Homerun") { model.adoptRecipe(name) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.working)
+                }
             }
 
         case .done:

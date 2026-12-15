@@ -21,7 +21,7 @@ import Foundation
 public actor RunnerPool {
     public typealias Sleep = @Sendable (Duration) async throws -> Void
 
-    private let configuration: PoolConfiguration
+    private var configuration: PoolConfiguration
     private let registry: any RunnerRegistry
     private let host: any VirtualMachineHost
     private let budget: MemoryBudget
@@ -40,6 +40,8 @@ public actor RunnerPool {
     private var problem: String?
     private var warnings: [String: String] = [:]
     private var changeWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Memory held for an image build VM; counts like a busy runner.
+    private var reservedBytes: UInt64 = 0
 
     private struct LiveRunner {
         var runner: JITRunner
@@ -82,6 +84,36 @@ public actor RunnerPool {
             },
             budgetBytes: budget.budgetBytes, usedBytes: committedBytes, problem: problem,
             warnings: warnings.keys.sorted().compactMap { warnings[$0] })
+    }
+
+    /// Takes new environment settings without a restart (a new image after a build, a new size,
+    /// an added or removed environment). Idle runners whose environment changed are stopped and
+    /// replaced; busy runners finish their job on the image they booted.
+    public func update(environments: [RunnerEnvironment]) {
+        configuration.environments = environments
+        for entry in live.values where !entry.committed && entry.state != .stopping {
+            let now = environments.first { $0.name == entry.environment.name }
+            guard now != entry.environment else { continue }
+            log("\(entry.runner.name): its environment changed, replacing it")
+            live[entry.runner.name]?.state = .stopping
+            if let machine = entry.machine { Task { await machine.stop() } }
+        }
+        publish()
+    }
+
+    /// Holds `bytes` of the memory budget for an image build if it fits next to running jobs.
+    /// Idle runners that then no longer fit are stopped. False: try again later.
+    public func reserve(_ bytes: UInt64) -> Bool {
+        guard budget.fits(bytes, alreadyUsed: committedBytes) else { return false }
+        reservedBytes += bytes
+        drainIdleThatNoLongerFit()
+        publish()
+        return true
+    }
+
+    public func releaseReservation() {
+        reservedBytes = 0
+        publish()
     }
 
     /// Adds, replaces or (with nil) clears a warning shown in the status.
@@ -134,9 +166,7 @@ public actor RunnerPool {
 
         await withTaskGroup(of: Void.self) { group in
             if configuration.scope.isOrganization {
-                for environment in configuration.environments {
-                    group.addTask { await self.keepWarm(environment) }
-                }
+                group.addTask { await self.keepAllWarm() }
             } else {
                 group.addTask { await self.pollQueuedJobs() }
             }
@@ -162,13 +192,35 @@ public actor RunnerPool {
 
     // MARK: Warm runners (organisations)
 
-    private func keepWarm(_ environment: RunnerEnvironment) async {
+    /// One ``keepWarm(_:)`` per environment, also for environments added while serving.
+    private func keepAllWarm() async {
+        await withTaskGroup(of: Void.self) { group in
+            var started: Set<String> = []
+            while !Task.isCancelled && !draining {
+                for environment in configuration.environments where !started.contains(environment.name) {
+                    started.insert(environment.name)
+                    let name = environment.name
+                    group.addTask { await self.keepWarm(name) }
+                }
+                await waitForChange()
+            }
+        }
+    }
+
+    private func keepWarm(_ name: String) async {
         guard case let .organization(org, _) = configuration.scope else { return }
         var failures = 0
         while !Task.isCancelled && !draining {
-            // One idle runner per environment, and only while a busy one would still fit.
-            while !Task.isCancelled && !draining && (hasIdle(environment) || !fits(environment)) { await waitForChange() }
+            // One idle runner per environment, and only while a busy one would still fit. An
+            // environment whose first image is still building waits for it.
+            while !Task.isCancelled && !draining {
+                guard let environment = configuration.environments.first(where: { $0.name == name }) else { return }
+                if environment.hasImage && !hasIdle(environment) && fits(environment) { break }
+                await waitForChange()
+            }
             if Task.isCancelled || draining { return }
+            // Read again at launch: the image may have changed while waiting.
+            guard let environment = configuration.environments.first(where: { $0.name == name }) else { return }
             do {
                 try await launch(environment, at: .organization(org), committed: false, warm: true)
                 failures = 0
@@ -193,7 +245,8 @@ public actor RunnerPool {
                     stillQueued.formUnion(jobs.map(\.id))
                     for job in jobs where !dispatchedJobs.keys.contains(job.id) && !draining {
                         guard let environment = LabelPolicy.environment(
-                            for: job, in: configuration.environments, extra: configuration.extraLabels) else { continue }
+                            for: job, in: configuration.environments.filter(\.hasImage),
+                            extra: configuration.extraLabels) else { continue }
                         guard fits(environment) else { continue }   // the next poll tries again
                         log("job \(job.id) queued at \(target): starting a \(environment.name) runner")
                         dispatchedJobs[job.id] = try await launch(environment, at: target, committed: true, warm: false)
@@ -360,7 +413,7 @@ public actor RunnerPool {
     }
 
     private var committedBytes: UInt64 {
-        live.values.filter(\.committed).reduce(0) { $0 + $1.environment.memoryBytes }
+        live.values.filter(\.committed).reduce(reservedBytes) { $0 + $1.environment.memoryBytes }
     }
 
     private func fits(_ environment: RunnerEnvironment) -> Bool {

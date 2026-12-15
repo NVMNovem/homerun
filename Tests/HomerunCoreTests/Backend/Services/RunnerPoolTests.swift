@@ -243,3 +243,87 @@ extension RunnerPoolTests {
         #expect(await registry.removed.count == 2)
     }
 }
+
+/// Image switch-over and build reservations.
+@Suite struct RunnerPoolImageTests {
+    func pool(_ envs: [RunnerEnvironment], memory: UInt64 = 16, registry: FakeRegistry, host: FakeHost) -> RunnerPool {
+        RunnerPool(configuration: PoolConfiguration(scope: RunnerPoolTests.org, environments: envs),
+                   registry: registry, host: host, budget: MemoryBudget(installedBytes: memory * gib),
+                   machineID: "mac1", sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+    }
+
+    @Test func anEnvironmentWaitsForItsFirstImage() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        var unbuilt = environment()
+        unbuilt.rootfs = ""
+        let p = pool([unbuilt], registry: registry, host: host)
+        let task = Task { await p.run() }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.machines.isEmpty)
+        unbuilt.rootfs = "/images/default-1.ext4"
+        await p.update(environments: [unbuilt])
+        #expect(await eventually { await host.machines.count == 1 })
+        #expect(await host.startedEnvironments.first?.rootfs == "/images/default-1.ext4")
+        task.cancel(); await task.value
+    }
+
+    @Test func aNewImageReplacesIdleRunnersButNeverABusyOne() async {
+        // 32 GB: room for a busy runner and an idle one.
+        let registry = FakeRegistry(), host = FakeHost()
+        var env = environment()
+        let p = pool([env], memory: 32, registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let busy = await host.machines[0]
+        busy.listen(); busy.runJob()
+        #expect(await eventually { await host.machines.count == 2 })
+        let idle = await host.machines[1]
+        idle.listen()
+
+        env.rootfs = "/images/default-2.ext4"
+        await p.update(environments: [env])
+        #expect(await eventually { idle.stops >= 1 })
+        #expect(busy.stops == 0)
+        #expect(await eventually { await host.machines.count == 3 })
+        #expect(await host.startedEnvironments.last?.rootfs == "/images/default-2.ext4")
+        task.cancel(); await task.value
+    }
+
+    @Test func anAddedEnvironmentGetsAWarmRunnerWithoutARestart() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let p = pool([environment()], memory: 32, registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await p.update(environments: [environment(), environment("lean", isDefault: false)])
+        #expect(await eventually { await host.startedEnvironments.map(\.name) == ["default", "lean"] })
+        task.cancel(); await task.value
+    }
+
+    @Test func aBuildReservationStopsIdleRunnersThatNoLongerFitAndHoldsNewOnes() async {
+        // 16 GB: budget 10 GB. A 4 GB build fits only next to idle runners, which then do not fit.
+        let registry = FakeRegistry(), host = FakeHost()
+        let p = pool([environment()], registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let idle = await host.machines[0]
+        idle.listen()
+        #expect(await p.reserve(4 * gib))
+        #expect(await eventually { idle.stops >= 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.running.isEmpty)
+        await p.releaseReservation()
+        #expect(await eventually { await host.running.count == 1 })
+        task.cancel(); await task.value
+    }
+
+    @Test func aBuildDoesNotFitNextToABusyJobOnSixteenGigabytes() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let p = pool([environment()], registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await host.machines[0].runJob()
+        #expect(await eventually { await p.status.busyCount == 1 })
+        #expect(await p.reserve(4 * gib) == false)
+        task.cancel(); await task.value
+    }
+}

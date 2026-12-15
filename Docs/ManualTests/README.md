@@ -8,14 +8,10 @@ real Mac and a real GitHub can show.
 
 1. Build the bundle: `Scripts/make-bundle.sh` (ad-hoc) or with
    `HOMERUN_SIGN="Apple Development: …"` to get the XPC Team ID check.
-2. Kernel: until Homerun ships its own, reuse the spikes' kernel:
-   ```
-   mkdir -p ~/Library/Application\ Support/Homerun/kernel
-   cp ~/Library/Application\ Support/s1/kernel/vmlinux ~/Library/Application\ Support/Homerun/kernel/vmlinux
-   ```
-3. Image: until the Environments screen builds them, reuse S8's golden rootfs
-   (`~/Library/Application Support/s1/golden/runner-arm64.ext4`).
-4. Use the CLI from inside the bundle so launchd finds the agent:
+2. Kernel and image: the agent downloads the kernel and builds the default image itself (the app's
+   first run, or `homerun setup` without `--image`). To reuse the spikes' S8 image instead, pass
+   `--image ~/Library/Application\ Support/s1/golden/runner-arm64.ext4`.
+3. Use the CLI from inside the bundle so launchd finds the agent:
    `alias homerun=.build/Homerun.app/Contents/MacOS/homerun`.
 
 Never paste a token on a command line: `homerun token set` reads it without echo.

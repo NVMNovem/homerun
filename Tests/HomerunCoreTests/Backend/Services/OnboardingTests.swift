@@ -27,9 +27,10 @@ import Testing
     }
 
     @Test func eachMissingPieceIsItsOwnStepInOrder() {
-        #expect(step(local: SystemFacts(kernelPresent: false), agent: nil, registered: false) == .kernel)
+        #expect(step(local: SystemFacts(kernelPresent: false), agent: nil, registered: false) == .agent)
         #expect(step(registered: false) == .agent)
         #expect(step(agent: nil) == .agent)
+        #expect(step(local: SystemFacts(kernelPresent: false)) == .kernel)
         #expect(step(agent: SystemFacts(credential: .none)) == .github)
         #expect(step(agent: SystemFacts(environments: [:], credential: .service), configuration: .some(nil)) == .scope)
         #expect(step(agent: SystemFacts(environments: ["default": false])) == .image)
@@ -41,8 +42,7 @@ import Testing
     }
 
     @Test func theProgressListShowsOnlyWhatMatters() {
-        #expect(Onboarding.visibleSteps(current: .github) == [.kernel, .agent, .github, .scope])
+        #expect(Onboarding.visibleSteps(current: .github) == [.agent, .kernel, .github, .scope, .image])
         #expect(Onboarding.visibleSteps(current: .systemCheck).first == .systemCheck)
-        #expect(Onboarding.visibleSteps(current: .image).last == .image)
     }
 }

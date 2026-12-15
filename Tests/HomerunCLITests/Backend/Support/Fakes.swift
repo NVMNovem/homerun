@@ -46,6 +46,10 @@ actor FakeAgent: AgentConnection {
         return facts
     }
     func logs(runner: String?, lines: Int) async throws -> String { "log \(runner ?? "agent") \(lines)" }
+    private(set) var builds: [String] = []
+    func buildImage(environment: String) async throws { builds.append(environment) }
+    func cancelImageBuild(environment: String) async throws {}
+    func installKernel() async throws {}
 }
 
 final class FakeService: AgentService, @unchecked Sendable {

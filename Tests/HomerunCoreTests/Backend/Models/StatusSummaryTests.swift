@@ -65,6 +65,15 @@ import Testing
         #expect(StatusSummary.make(status: status, facts: SystemFacts(), configuration: org).tone == .idle)
     }
 
+    @Test func aBuildShowsWhenNoJobRuns() {
+        let building = ImageBuild(environment: "default", phase: .downloading, detail: "Swift 6.3")
+        let s = StatusSummary.make(status: RunnerPoolStatus(serving: true, builds: [building]), facts: SystemFacts(), configuration: org)
+        #expect(s.title == "Building the default image")
+        #expect(s.detail == "Swift 6.3")
+        let done = ImageBuild(environment: "default", phase: .succeeded)
+        #expect(StatusSummary.make(status: RunnerPoolStatus(serving: true, builds: [done]), facts: SystemFacts(), configuration: org).tone == .idle)
+    }
+
     @Test func gigabytesAreWholeOrOneDecimal() {
         #expect(gigabytes(8 * .gibibyte) == "8 GB")
         #expect(gigabytes(15 * .gibibyte / 2) == "7.5 GB")

@@ -16,6 +16,9 @@ import Foundation
     func signOutOfService(reply: @escaping @Sendable (String?) -> Void)
     func systemFacts(reply: @escaping @Sendable (Data?, String?) -> Void)
     func logs(runner: String?, lines: Int, reply: @escaping @Sendable (String?, String?) -> Void)
+    func buildImage(_ environment: String, reply: @escaping @Sendable (String?) -> Void)
+    func cancelImageBuild(_ environment: String, reply: @escaping @Sendable (String?) -> Void)
+    func installKernel(reply: @escaping @Sendable (String?) -> Void)
 }
 
 public enum AgentXPC {

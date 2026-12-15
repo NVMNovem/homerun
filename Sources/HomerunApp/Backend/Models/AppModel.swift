@@ -37,6 +37,7 @@ final class AppModel {
         localFacts = MacSystemFacts.gather(paths: .standard)
         agentRegistered = LaunchAgentRegistration().isRegistered
         startRefreshing()
+        Task { await loadSwiftReleases() }
     }
 
     /// The first run reached its end once in this launch. After that the window keeps its sidebar
@@ -131,14 +132,10 @@ final class AppModel {
 
     func stopServing(drain: Bool) { perform { [self] in try await connection.stop(drain: drain) } }
 
-    /// Copies a Linux kernel (vmlinux) into place, until Homerun ships its own.
-    func installKernel(from url: URL) {
-        perform { [paths] in
-            let fm = FileManager.default
-            try fm.createDirectory(at: paths.kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: paths.kernel.path) { try fm.removeItem(at: paths.kernel) }
-            try fm.copyItem(at: url, to: paths.kernel)
-        }
+    /// Has the agent download the Linux kernel for job VMs (checksummed). Progress is in
+    /// ``RunnerPoolStatus/kernelProgress``.
+    func installKernel() {
+        perform { [self] in try await connection.installKernel() }
     }
 
     // MARK: GitHub
@@ -185,13 +182,73 @@ final class AppModel {
         perform { [self] in
             if let problem = draft.problem { throw AppError(problem) }
             let existing = try await connection.configuration()
-            guard let configuration = draft.configuration(existing: existing, budget: budget) else { return }
-            let image = configuration.defaultEnvironment?.rootfs ?? ""
-            guard FileManager.default.fileExists(atPath: image) else { throw AppError("There is no image at \(image).") }
+            guard let configuration = draft.configuration(existing: existing, budget: budget, swift: newestSwift) else { return }
             if !registration.isRegistered { try registration.register() }
             try await connection.setConfiguration(configuration)
             try await connection.start()
         }
+    }
+
+    // MARK: Environments
+
+    /// Swift releases offered as toolchains, newest first (from swift.org; a fallback offline).
+    private(set) var swiftReleases: [SwiftRelease] = [SwiftRelease.fallback]
+
+    var newestSwift: String { swiftReleases.first?.version ?? SwiftRelease.fallback.version }
+
+    func loadSwiftReleases() async {
+        guard swiftReleases == [SwiftRelease.fallback] else { return }
+        var request = URLRequest(url: SwiftRelease.releasesURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let releases = try? SwiftRelease.parse(data), !releases.isEmpty else { return }
+        swiftReleases = releases
+    }
+
+    /// Saves an environment (new or changed). The agent builds its image in the background; the
+    /// old image keeps serving until the new one is ready.
+    func save(_ draft: EnvironmentDraft) {
+        perform { [self] in
+            guard let configuration = try await connection.configuration() else { throw AppError("Choose what to serve first.") }
+            if let problem = draft.problem(existing: draft.isNew ? configuration.environments : [], budget: budget) {
+                throw AppError(problem)
+            }
+            try await connection.setConfiguration(draft.apply(to: configuration))
+        }
+    }
+
+    /// Lets Homerun build an image for an environment that uses one made elsewhere.
+    func adoptRecipe(_ environment: String) {
+        perform { [self] in
+            guard var configuration = try await connection.configuration(),
+                  let index = configuration.environments.firstIndex(where: { $0.name == environment }) else { return }
+            configuration.environments[index].recipe = EnvironmentRecipe(swiftVersions: [newestSwift])
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
+    func removeEnvironment(_ name: String) {
+        perform { [self] in
+            guard var configuration = try await connection.configuration() else { return }
+            guard configuration.environments.first(where: { $0.name == name })?.isDefault == false else {
+                throw AppError("The default environment cannot be removed.")
+            }
+            try? await connection.cancelImageBuild(environment: name)
+            configuration.environments.removeAll { $0.name == name }
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
+    func rebuild(_ environment: String) {
+        perform { [self] in try await connection.buildImage(environment: environment) }
+    }
+
+    func cancelBuild(_ environment: String) {
+        perform { [self] in try await connection.cancelImageBuild(environment: environment) }
+    }
+
+    func build(_ environment: String) -> ImageBuild? {
+        status?.builds.first { $0.environment == environment }
     }
 
     // MARK: Logs

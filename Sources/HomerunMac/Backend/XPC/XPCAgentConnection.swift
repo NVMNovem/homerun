@@ -20,7 +20,7 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
     }
 
     /// Calls the agent once; whichever of the reply and the connection error comes first wins.
-    private func call<T: Sendable>(_ body: @escaping (AgentXPCProtocol, @escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
+    fileprivate func call<T: Sendable>(_ body: @escaping (AgentXPCProtocol, @escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once(continuation)
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
@@ -40,7 +40,7 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
         return Result { try AgentXPC.decoder.decode(T.self, from: data) }
     }
 
-    private func check(_ error: String?) -> Result<Void, any Error> {
+    fileprivate func check(_ error: String?) -> Result<Void, any Error> {
         error.map { .failure(AgentError(description: $0)) } ?? .success(())
     }
 
@@ -83,6 +83,18 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
                 done(error.map { .failure(AgentError(description: $0)) } ?? .success(text ?? ""))
             }
         }
+    }
+}
+
+extension XPCAgentConnection {
+    public func buildImage(environment: String) async throws {
+        try await call { agent, done in agent.buildImage(environment) { done(self.check($0)) } }
+    }
+    public func cancelImageBuild(environment: String) async throws {
+        try await call { agent, done in agent.cancelImageBuild(environment) { done(self.check($0)) } }
+    }
+    public func installKernel() async throws {
+        try await call { agent, done in agent.installKernel { done(self.check($0)) } }
     }
 }
 

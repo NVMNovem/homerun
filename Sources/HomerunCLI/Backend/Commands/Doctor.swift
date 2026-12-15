@@ -35,18 +35,29 @@ struct Logs: AsyncParsableCommand {
 
 struct Environments: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "List environments (read-only: change them in the Homerun app).")
+        abstract: "List environments and their image builds (change them in the Homerun app).")
     func run() async throws {
         let env = CLIEnvironment.current
         guard let configuration = try await env.connection.configuration() else {
             throw fail("nothing is set up yet. Run `homerun setup`.")
         }
         let facts = try? await env.connection.systemFacts()
+        let builds = (try? await env.connection.status())?.builds ?? []
         for e in configuration.environments {
-            let present = facts?.environments[e.name].map { $0 ? "" : "  (image missing)" } ?? ""
+            let present = facts?.environments[e.name].map { $0 ? "" : (e.hasImage ? "  (image missing)" : "  (not built yet)") } ?? ""
             env.output.line("\(e.name)\(e.isDefault ? " (default)" : "")  \(e.os.label) \(e.arch.label)  "
                 + "\(e.cpus) CPUs, \(describe(e.memoryBytes))  label \(e.label)\(present)")
-            env.output.line("  image: \(e.rootfs)")
+            if let recipe = e.recipe {
+                let swift = recipe.swiftVersions.isEmpty ? "no Swift" : "Swift " + recipe.swiftVersions.joined(separator: ", ")
+                env.output.line("  recipe: \(swift)\(recipe.aptPackages.isEmpty ? "" : ", packages " + recipe.aptPackages.joined(separator: " "))\(recipe.script.isEmpty ? "" : ", your script")")
+            }
+            if let built = e.built {
+                env.output.line("  built: runner \(built.runnerVersion), \(describe(built.allocatedBytes)) on disk, \(built.builtAt.formatted(date: .abbreviated, time: .shortened))")
+            }
+            if e.hasImage { env.output.line("  image: \(e.rootfs)") }
+            if let build = builds.first(where: { $0.environment == e.name }) {
+                env.output.line("  build: \(build.phase.rawValue)\(build.detail.map { ", \($0)" } ?? "")  (homerun logs \(ImageBuild.logName(e.name)))")
+            }
         }
     }
 }

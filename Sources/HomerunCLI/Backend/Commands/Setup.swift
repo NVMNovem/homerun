@@ -8,15 +8,19 @@ struct Setup: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Choose what this Mac serves and start the agent.",
         discussion: """
-            Organisation:   homerun setup --org NVMNovem --runner-group 3 --image ~/homerun/default.ext4
-            Repositories:   homerun setup --repo vdk/app --repo vdk/site --image ~/homerun/default.ext4
+            Organisation:   homerun setup --org NVMNovem --runner-group 3
+            Repositories:   homerun setup --repo vdk/app --repo vdk/site --swift 6.2.4
+            Homerun builds the default image (Ubuntu 24.04, the GitHub runner, Swift) in the background;
+            see `homerun environments`. --image uses a golden ext4 made elsewhere instead.
             Then sign in with `homerun sign-in`, or add a token with `homerun token set`.
             """)
 
     @Option(help: "Organisation to serve with warm runners in a runner group.") var org: String?
     @Option(name: .customLong("runner-group"), help: "Runner group id (limited to private repositories).") var runnerGroup: Int?
     @Option(name: .customLong("repo"), help: "Repository OWNER/NAME to serve on demand. Repeat for more.") var repos: [String] = []
-    @Option(help: "Golden ext4 image for the default environment.") var image: String
+    @Option(help: "Swift toolchain for the default image. Repeat for more (default: \(SwiftRelease.fallback.version)).")
+    var swift: [String] = []
+    @Option(help: "A golden ext4 made elsewhere, instead of an image Homerun builds.") var image: String?
     @Option(help: "Virtual CPUs per VM (default: this Mac's default size).") var cpus: Int?
     @Option(name: .customLong("memory-gb"), help: "Memory per VM in GB (default: this Mac's default size).") var memoryGB: Int?
     @Option(name: .customLong("label"), help: "Extra runner label. Repeat for more.") var labels: [String] = []
@@ -36,12 +40,14 @@ struct Setup: AsyncParsableCommand {
         }
         if let cpus, cpus < 1 { throw ValidationError("--cpus must be at least 1.") }
         if let memoryGB, memoryGB < 2 { throw ValidationError("--memory-gb must be at least 2.") }
+        if image != nil && !swift.isEmpty { throw ValidationError("Give --swift or --image, not both.") }
+        if let problem = EnvironmentRecipe(swiftVersions: swift).problem { throw ValidationError(problem) }
     }
 
     func run() async throws {
         let env = CLIEnvironment.current
-        let path = (image as NSString).expandingTildeInPath
-        guard env.fileExists(path) else { throw fail("no image at \(path)") }
+        let path = image.map { ($0 as NSString).expandingTildeInPath } ?? ""
+        if image != nil, !env.fileExists(path) { throw fail("no image at \(path)") }
 
         try await ensureAgent(env)
         let facts = try await env.connection.systemFacts()
@@ -49,7 +55,8 @@ struct Setup: AsyncParsableCommand {
         let scope: RunnerScope = org.map { .organization(name: $0, runnerGroupID: runnerGroup!) } ?? .repositories(repos)
         let environment = RunnerEnvironment(
             name: "default", rootfs: path, cpus: cpus ?? budget.defaultLinuxVM.cpus,
-            memoryBytes: memoryGB.map { UInt64($0) * .gibibyte } ?? budget.defaultLinuxVM.memoryBytes)
+            memoryBytes: memoryGB.map { UInt64($0) * .gibibyte } ?? budget.defaultLinuxVM.memoryBytes,
+            recipe: image == nil ? EnvironmentRecipe(swiftVersions: swift.isEmpty ? [SwiftRelease.fallback.version] : swift) : nil)
         guard budget.fits(environment.memoryBytes, alreadyUsed: 0) else {
             throw fail("a \(describe(environment.memoryBytes)) VM does not fit this Mac's \(describe(budget.budgetBytes)) budget")
         }
@@ -67,6 +74,9 @@ struct Setup: AsyncParsableCommand {
         }
         env.output.line("Runners get: \(labelsText)")
         env.output.line("VM size: \(environment.cpus) CPUs, \(describe(environment.memoryBytes)).")
+        if let recipe = environment.recipe {
+            env.output.line("Building the image with Swift \(recipe.swiftVersions.joined(separator: ", ")) in the background (about ten minutes the first time); see `homerun environments`.")
+        }
         if facts.credential == .none {
             env.output.line("Next: `homerun sign-in` (Novem's shared service), or add a fine-grained token with `homerun token set` and run `homerun start`.")
         } else {
