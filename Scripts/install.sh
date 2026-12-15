@@ -1,10 +1,10 @@
 #!/bin/bash
-# Installs (or updates) the latest preview of Homerun on this Mac:
+# Installs (or updates) the latest release of Homerun on this Mac:
 #   ~/Applications/Homerun.app and a `homerun` command in ~/.local/bin.
 #
 #   curl -fsSL https://homerun.novem.international/install | bash
 #
-# The preview is built by CI from main and ad-hoc signed, not notarized: Developer ID signing and
+# Every main build is released by CI and ad-hoc signed, not notarized: Developer ID signing and
 # notarization come with the release.
 set -euo pipefail
 
@@ -22,10 +22,15 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-echo "Downloading the latest Homerun preview…"
-curl -fL --retry 3 --progress-bar -o "$tmp/Homerun.zip" \
-    "https://github.com/$REPO/releases/download/preview/Homerun.zip" \
-    || fail "could not download the preview from github.com/$REPO/releases."
+# The release GitHub marks Latest (every main build is one: 0.0.1, 0.0.2, …).
+tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+    | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')" \
+    || fail "could not ask GitHub for the latest release."
+[ -n "$tag" ] || fail "$REPO has no release yet."
+url="https://github.com/$REPO/releases/download/$tag/Homerun.zip"
+echo "Downloading Homerun $tag…"
+curl -fL --retry 3 --progress-bar -o "$tmp/Homerun.zip" "$url" \
+    || fail "could not download $url."
 
 mkdir -p "$APP_DIR" "$BIN_DIR"
 rm -rf "$APP_DIR/Homerun.app"
@@ -47,7 +52,8 @@ if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
 fi
 
 version="$(defaults read "$APP_DIR/Homerun.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "?")"
-echo "Installed Homerun $version in $APP_DIR."
+build="$(defaults read "$APP_DIR/Homerun.app/Contents/Info" CFBundleVersion 2>/dev/null || echo "?")"
+echo "Installed Homerun $version (build $build) in $APP_DIR."
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) echo "Add $BIN_DIR to your PATH:  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc && source ~/.zshrc" ;;

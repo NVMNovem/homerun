@@ -42,7 +42,15 @@ struct SettingsView: View {
             }
 
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
+                let build = BuildInfo.current
+                LabeledContent("Version", value: build.version)
+                LabeledContent("Build", value: build.build)
+                if let commit = build.commit {
+                    LabeledContent("Commit") {
+                        Link(commit, destination: URL(string: "https://github.com/NVMNovem/homerun/commit/\(commit)")!)
+                    }
+                }
+                if let builtAt = build.builtAt { LabeledContent("Built", value: builtAt) }
                 Text("Homerun is open source (Apache-2.0) and sends no crash reports or telemetry.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
