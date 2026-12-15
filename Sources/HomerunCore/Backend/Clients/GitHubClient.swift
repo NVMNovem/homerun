@@ -29,8 +29,9 @@ public struct GitHubClient: RunnerRegistry {
 
     // MARK: Runners
 
+    /// The token path has no second gate: `allowPublicRepository` was already decided by the pool.
     public func registerJITRunner(at target: RunnerTarget, name: String, labels: [String],
-                                  runnerGroupID: Int) async throws -> JITRunner {
+                                  runnerGroupID: Int, allowPublicRepository: Bool) async throws -> JITRunner {
         struct Body: Encodable {
             let name: String, runner_group_id: Int, labels: [String]
             let work_folder = "_work"

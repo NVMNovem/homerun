@@ -15,7 +15,8 @@ import Testing
     func registersPerScope(target: RunnerTarget, group: Int, path: String) async throws {
         let transport = RecordingTransport { _ in json(201, #"{"runner":{"id":42,"name":"x"},"encoded_jit_config":"SECRETJIT"}"#) }
         let runner = try await client(transport).registerJITRunner(
-            at: target, name: "homerun-abc-1", labels: ["self-hosted", "Linux"], runnerGroupID: group)
+            at: target, name: "homerun-abc-1", labels: ["self-hosted", "Linux"], runnerGroupID: group,
+            allowPublicRepository: false)
         #expect(runner.id == 42)
         #expect(runner.encodedConfiguration.value == "SECRETJIT")
         #expect("\(runner)".contains("SECRETJIT") == false)

@@ -8,7 +8,7 @@ public struct HomerunCommand: AsyncParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "homerun",
         abstract: "Self-hosted GitHub Actions runners on this Mac, one fresh VM per job.",
-        subcommands: [Setup.self, Token.self, Status.self, Start.self, Stop.self, Doctor.self, Logs.self,
+        subcommands: [Setup.self, SignIn.self, SignOut.self, Token.self, Status.self, Start.self, Stop.self, Doctor.self, Logs.self,
                       Environments.self])
 
     public init() {}

@@ -22,6 +22,21 @@ actor FakeAgent: AgentConnection {
     func configuration() async throws -> PoolConfiguration? { stored }
     func setConfiguration(_ configuration: PoolConfiguration) async throws { stored = configuration }
     func setToken(_ token: Redacted<String>) async throws { tokens.append(token.value) }
+    private(set) var signInServices: [URL] = []
+    private(set) var signOuts = 0
+    var signInError: String?
+    func setSignInError(_ e: String?) { signInError = e }
+    func setStored(_ c: PoolConfiguration?) { stored = c }
+    func startServiceSignIn(service: URL) async throws -> ServiceSignIn {
+        signInServices.append(service)
+        return ServiceSignIn(service: service, userCode: "ABCD-1234", verificationURI: URL(string: "https://github.com/login/device")!,
+                             expiresAt: Date().addingTimeInterval(900))
+    }
+    func finishServiceSignIn() async throws -> String {
+        if let signInError { throw HomerunError.refused(signInError) }
+        return "vdkdamian"
+    }
+    func signOutOfService() async throws { signOuts += 1 }
     func systemFacts() async throws -> SystemFacts { guard reachable else { throw Unreachable() }; return facts }
     func logs(runner: String?, lines: Int) async throws -> String { "log \(runner ?? "agent") \(lines)" }
 }

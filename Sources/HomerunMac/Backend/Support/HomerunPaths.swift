@@ -16,6 +16,8 @@ public struct HomerunPaths: Sendable {
     }
 
     public var configuration: URL { root.appendingPathComponent("config.json") }
+    /// Which Homerun service this Mac is signed in to (the session itself is in the Keychain).
+    public var serviceAccount: URL { root.appendingPathComponent("service.json") }
     public var lock: URL { root.appendingPathComponent("agent.lock") }
     public var vms: URL { root.appendingPathComponent("vms") }
     public var logs: URL { root.appendingPathComponent("logs") }

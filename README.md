@@ -2,8 +2,9 @@
 
 Self-hosted GitHub Actions runners on your Apple silicon Mac. Every job gets a fresh Linux VM
 (Apple's [Containerization](https://github.com/apple/containerization) package, in process), which is
-thrown away after the job. No Docker, no hosted service: you connect your own GitHub App through a
-self-hosted Homerun service, or a fine-grained token on the Mac.
+thrown away after the job. No Docker. GitHub access comes from the Homerun GitHub App through
+Novem's shared Homerun service (`homerun sign-in`), your own
+[self-hosted service](https://github.com/NVMNovem/homerun-service), or a fine-grained token on the Mac.
 
 **Status: Phase 1 (core, agent and CLI; Linux jobs).** No app yet; that is Phase 2. Not released.
 Requires an Apple silicon Mac on macOS 26.
@@ -36,7 +37,8 @@ jobs:
 Scripts/make-bundle.sh
 alias homerun=.build/Homerun.app/Contents/MacOS/homerun
 homerun setup --repo you/private-repo --image ~/path/to/golden.ext4
-homerun token set        # reads the token without echo; it goes to the Keychain
+homerun sign-in          # Novem's shared service; install the Homerun App on the repo first
+# or: homerun token set  # a fine-grained token instead (read without echo, kept in the Keychain)
 homerun start
 homerun status
 ```

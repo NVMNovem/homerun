@@ -2,6 +2,7 @@
 // command goes to homerund over XPC.
 
 import ArgumentParser
+import Foundation
 import HomerunCLI
 import HomerunCore
 import HomerunMac
@@ -21,7 +22,13 @@ enum HomerunMain {
     static func main() async {
         CLIEnvironment.current = CLIEnvironment(
             connection: XPCAgentConnection(), service: LaunchAgentService(),
-            localFacts: { MacSystemFacts.gather(paths: .standard) })
+            localFacts: { MacSystemFacts.gather(paths: .standard) },
+            openURL: { url in
+                let open = Process()
+                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                open.arguments = [url.absoluteString]
+                try? open.run()
+            })
         do {
             var command = try HomerunCommand.parseAsRoot()
             if var asyncCommand = command as? AsyncParsableCommand {

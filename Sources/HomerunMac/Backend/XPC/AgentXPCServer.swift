@@ -62,6 +62,20 @@ public final class AgentXPCServer: NSObject, NSXPCListenerDelegate, @unchecked S
         func setToken(_ token: String, reply: @escaping @Sendable (String?) -> Void) {
             done(reply) { try await self.agent.setToken(Redacted(token)) }
         }
+        func startServiceSignIn(_ service: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+            json(reply) {
+                guard let url = URL(string: service) else { throw HomerunError.invalidConfiguration("not a URL: \(service)") }
+                return try await self.agent.startServiceSignIn(service: url)
+            }
+        }
+        func finishServiceSignIn(reply: @escaping @Sendable (String?, String?) -> Void) {
+            Task {
+                do { reply(try await self.agent.finishServiceSignIn(), nil) } catch { reply(nil, "\(error)") }
+            }
+        }
+        func signOutOfService(reply: @escaping @Sendable (String?) -> Void) {
+            done(reply) { try await self.agent.signOutOfService() }
+        }
         func systemFacts(reply: @escaping @Sendable (Data?, String?) -> Void) {
             json(reply) { try await self.agent.systemFacts() }
         }

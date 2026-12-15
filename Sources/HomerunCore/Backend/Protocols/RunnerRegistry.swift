@@ -5,8 +5,10 @@ import Foundation
 /// network.
 public protocol RunnerRegistry: Sendable {
     /// Registers a runner that accepts one job and then removes itself.
+    /// - Parameter allowPublicRepository: the person allowed this public repository with a typed
+    ///   confirmation. The pool's own gate already checked it; a Homerun service checks it again.
     func registerJITRunner(at target: RunnerTarget, name: String, labels: [String],
-                           runnerGroupID: Int) async throws -> JITRunner
+                           runnerGroupID: Int, allowPublicRepository: Bool) async throws -> JITRunner
 
     /// The runner, or nil when GitHub no longer knows it (it finished its one job).
     func runner(at target: RunnerTarget, id: Int) async throws -> RegisteredRunner?

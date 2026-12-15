@@ -21,6 +21,11 @@ public struct KeychainCredentialStore: CredentialStore {
 
     public func serviceSession() throws -> Redacted<String>? { try read(Self.sessionAccount) }
 
+    public func setServiceSession(_ session: Redacted<String>?) throws {
+        try delete(Self.sessionAccount)
+        if let session { try add(Self.sessionAccount, session.value) }
+    }
+
     private func base(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Self.service,

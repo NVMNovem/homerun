@@ -1,12 +1,11 @@
 import Foundation
 
-/// ``RunnerRegistry`` through the owner's self-hosted Homerun service (NVMNovem/homerun-service).
-/// The Mac holds only a session from GitHub's device flow; the service holds the GitHub App's key,
-/// checks that the signed-in user administers the org or repository, and returns one-job configs,
-/// never an installation token.
+/// ``RunnerRegistry`` through a Homerun service (NVMNovem/homerun-service): Novem's shared one by
+/// default, or the owner's own. The Mac holds only a session from GitHub's device flow
+/// (``ServiceDeviceFlow``); the service holds the GitHub App's key, checks that the signed-in user
+/// administers the org or repository, and returns one-job configs, never an installation token.
 ///
-/// The service's API is specified in `Docs/ServiceAPI.md`. It is provisional until milestone M1.7
-/// builds the service; this client and its tests pin the contract from the Mac's side.
+/// The contract is `Docs/API.md` in NVMNovem/homerun-service; `Docs/ServiceAPI.md` here points to it.
 public struct HomerunServiceClient: RunnerRegistry {
     private let baseURL: URL
     private let session: @Sendable () async throws -> Redacted<String>
@@ -32,12 +31,18 @@ public struct HomerunServiceClient: RunnerRegistry {
     }
 
     public func registerJITRunner(at target: RunnerTarget, name: String, labels: [String],
-                                  runnerGroupID: Int) async throws -> JITRunner {
-        struct Body: Encodable { let target: TargetBody; let name: String; let labels: [String]; let runner_group_id: Int }
+                                  runnerGroupID: Int, allowPublicRepository: Bool) async throws -> JITRunner {
+        struct Body: Encodable {
+            let target: TargetBody; let name: String; let labels: [String]; let runner_group_id: Int
+            /// Sent only when true, so a request never says more than the person decided.
+            let allow_public_repository: Bool?
+        }
         struct Reply: Decodable { let runner_id: Int; let encoded_jit_config: String }
         let reply: Reply = try await call("POST", "/v1/runners/jitconfig",
                                           body: Body(target: TargetBody(target), name: name, labels: labels,
-                                                     runner_group_id: runnerGroupID), expect: [201])
+                                                     runner_group_id: runnerGroupID,
+                                                     allow_public_repository: allowPublicRepository ? true : nil),
+                                          expect: [201])
         return JITRunner(id: reply.runner_id, name: name, target: target,
                          encodedConfiguration: Redacted(reply.encoded_jit_config))
     }
@@ -80,7 +85,7 @@ public struct HomerunServiceClient: RunnerRegistry {
         return RunnerGroupFacts(id: reply.id, name: reply.name, allowsPublicRepositories: reply.allows_public_repositories)
     }
 
-    /// Until the service pushes `workflow_job` events over its WebSocket (M1.7), it answers the
+    /// Until the service pushes `workflow_job` events over its WebSocket (M3.6), it answers the
     /// same question from its webhook inbox.
     public func queuedJobs(at target: RunnerTarget) async throws -> [QueuedJob] {
         guard case .repository = target else { return [] }
@@ -108,8 +113,12 @@ public struct HomerunServiceClient: RunnerRegistry {
 
     private func check(_ response: HTTPResponse, expect: Set<Int>) throws {
         guard !expect.contains(response.status) else { return }
-        if response.status == 401 { throw HomerunError.refused("The Homerun service refused this Mac's sign-in. Sign in again with `homerun setup --service`.") }
+        if response.status == 401 { throw HomerunError.refused("The Homerun service refused this Mac's sign-in. Sign in again with `homerun sign-in`.") }
         if response.status == 403 { throw HomerunError.refused("The Homerun service says you are not an admin there: \(GitHubClient.excerpt(response.body))") }
+        if response.status == 409 { throw HomerunError.refused("GitHub refused the change: \(GitHubClient.excerpt(response.body))") }
+        if response.status == 429 || response.status == 503 {
+            throw HomerunError.refused("The Homerun service is busy or not set up (\(response.status)); retrying later.")
+        }
         throw HomerunError.unexpectedStatus(response.status, GitHubClient.excerpt(response.body))
     }
 

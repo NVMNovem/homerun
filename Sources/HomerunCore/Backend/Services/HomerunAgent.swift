@@ -14,7 +14,10 @@ public actor HomerunAgent: AgentConnection {
         public var makeRegistry: @Sendable (RunnerSource, any CredentialStore, @escaping @Sendable (Date) -> Void) -> any RunnerRegistry
         public var facts: @Sendable () -> SystemFacts
         public var readLog: @Sendable (String?, Int) throws -> String
-        public var serviceURL: URL?
+        /// Which Homerun service this Mac is signed in to. Nil: the token path only.
+        public var serviceAccountFile: ServiceAccountFile?
+        /// For the device flow and signing out.
+        public var transport: any HTTPTransport
         public var log: @Sendable (String) -> Void
         public var sleep: RunnerPool.Sleep
 
@@ -22,7 +25,8 @@ public actor HomerunAgent: AgentConnection {
                     budget: MemoryBudget, machineID: String,
                     makeRegistry: @escaping @Sendable (RunnerSource, any CredentialStore, @escaping @Sendable (Date) -> Void) -> any RunnerRegistry = HomerunAgent.defaultRegistry,
                     facts: @escaping @Sendable () -> SystemFacts, readLog: @escaping @Sendable (String?, Int) throws -> String,
-                    serviceURL: URL? = nil, log: @escaping @Sendable (String) -> Void = { _ in },
+                    serviceAccountFile: ServiceAccountFile? = nil, transport: any HTTPTransport = URLSessionTransport(),
+                    log: @escaping @Sendable (String) -> Void = { _ in },
                     sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) }) {
             self.configurationFile = configurationFile
             self.credentials = credentials
@@ -32,7 +36,8 @@ public actor HomerunAgent: AgentConnection {
             self.makeRegistry = makeRegistry
             self.facts = facts
             self.readLog = readLog
-            self.serviceURL = serviceURL
+            self.serviceAccountFile = serviceAccountFile
+            self.transport = transport
             self.log = log
             self.sleep = sleep
         }
@@ -58,6 +63,13 @@ public actor HomerunAgent: AgentConnection {
     private var poolTask: Task<Void, Never>?
     private var lastProblem: String?
     private var tokenExpiry: Date?
+    private var pendingSignIn: PendingSignIn?
+
+    private struct PendingSignIn {
+        var signIn: ServiceSignIn
+        var deviceCode: Redacted<String>
+        var interval: Int
+    }
 
     public init(_ dependencies: Dependencies) { deps = dependencies }
 
@@ -80,7 +92,7 @@ public actor HomerunAgent: AgentConnection {
         if let problem = ConfigurationFile.problem(in: configuration) { throw fail("Invalid configuration: \(problem)") }
         let source: RunnerSource
         do {
-            source = try RunnerSource.select(serviceURL: deps.serviceURL,
+            source = try RunnerSource.select(serviceURL: try deps.serviceAccountFile?.load()?.service,
                                              hasServiceSession: (try deps.credentials.serviceSession()) != nil,
                                              hasToken: (try deps.credentials.token()) != nil)
         } catch { throw fail("\(error)") }
@@ -122,6 +134,63 @@ public actor HomerunAgent: AgentConnection {
         deps.log("token replaced")
     }
 
+    public func startServiceSignIn(service: URL) async throws -> ServiceSignIn {
+        try ServiceAccount.validate(service)
+        guard deps.serviceAccountFile != nil else { throw HomerunError.refused("This agent cannot keep a Homerun service sign-in.") }
+        let started = try await ServiceDeviceFlow(baseURL: service, transport: deps.transport).start()
+        pendingSignIn = PendingSignIn(signIn: started.signIn, deviceCode: started.deviceCode, interval: started.interval)
+        deps.log("sign-in to \(service.host ?? "?") started")
+        return started.signIn
+    }
+
+    public func finishServiceSignIn() async throws -> String {
+        guard var pending = pendingSignIn else { throw HomerunError.refused("No sign-in is in progress. Run `homerun sign-in`.") }
+        let flow = ServiceDeviceFlow(baseURL: pending.signIn.service, transport: deps.transport)
+        while true {
+            if Date() >= pending.signIn.expiresAt {
+                pendingSignIn = nil
+                throw HomerunError.refused("The sign-in code expired. Run `homerun sign-in` again.")
+            }
+            try await deps.sleep(.seconds(pending.interval))
+            // A newer `homerun sign-in` replaced this one.
+            guard pendingSignIn?.deviceCode.value == pending.deviceCode.value else {
+                throw HomerunError.refused("A newer sign-in replaced this one.")
+            }
+            let poll: ServiceDeviceFlow.Poll
+            do { poll = try await flow.poll(deviceCode: pending.deviceCode, machine: deps.machineID) } catch {
+                pendingSignIn = nil
+                throw error
+            }
+            switch poll {
+            case .pending: continue
+            case let .slowDown(interval):
+                pending.interval = interval
+                pendingSignIn?.interval = interval
+            case let .complete(login, session):
+                pendingSignIn = nil
+                try deps.credentials.setServiceSession(session)
+                try deps.serviceAccountFile?.save(ServiceAccount(service: pending.signIn.service, login: login))
+                deps.log("signed in to \(pending.signIn.service.host ?? "?") as \(login)")
+                try await restartIfServing()
+                return login
+            }
+        }
+    }
+
+    public func signOutOfService() async throws {
+        pendingSignIn = nil
+        let account = try deps.serviceAccountFile?.load()
+        if let account, let session = try deps.credentials.serviceSession() {
+            do { try await ServiceDeviceFlow(baseURL: account.service, transport: deps.transport).signOut(session: session) } catch {
+                deps.log("the service did not confirm the sign-out: \(error)")
+            }
+        }
+        try deps.credentials.setServiceSession(nil)
+        try deps.serviceAccountFile?.save(nil)
+        deps.log("signed out of the Homerun service")
+        try await restartIfServing()
+    }
+
     public func systemFacts() async throws -> SystemFacts {
         var facts = deps.facts()
         let configuration = try? deps.configurationFile.load()
@@ -134,9 +203,11 @@ public actor HomerunAgent: AgentConnection {
             facts.configurationProblem = "Nothing is set up yet. Run `homerun setup`."
             facts.environments = [:]
         }
-        let hasSession = deps.serviceURL != nil && ((try? deps.credentials.serviceSession()) ?? nil) != nil
+        let account = (try? deps.serviceAccountFile?.load()) ?? nil
+        let hasSession = account != nil && ((try? deps.credentials.serviceSession()) ?? nil) != nil
         let hasToken = ((try? deps.credentials.token()) ?? nil) != nil
         facts.credential = hasSession ? .service : hasToken ? .token : .none
+        facts.serviceAccount = hasSession ? account : nil
         facts.tokenExpiresAt = tokenExpiry
         facts.agentReachable = true
         return facts
@@ -157,6 +228,14 @@ public actor HomerunAgent: AgentConnection {
     }
 
     private func noteTokenExpiry(_ date: Date) { tokenExpiry = date }
+
+    /// A running pool keeps the registry it started with; restart it so a new credential applies.
+    /// Running jobs finish first.
+    private func restartIfServing() async throws {
+        guard poolTask != nil else { return }
+        try await stop(drain: true)
+        try await start()
+    }
 
     private func poolEnded() {
         poolTask = nil
