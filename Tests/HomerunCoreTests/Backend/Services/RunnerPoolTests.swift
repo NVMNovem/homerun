@@ -206,6 +206,23 @@ import Testing
 }
 
 extension RunnerPoolTests {
+    @Test func aDrainBeforeThePoolServesEndsIt() async {
+        let registry = FakeRegistry(), host = FakeHost(), done = Flag()
+        let p = pool(Self.org, registry: registry, host: host)
+        await p.drain()   // as a restart right after start does, while run() still reconciles
+        let task = Task { await p.run(); done.set() }
+        #expect(await eventually { done.isSet })   // returns instead of serving forever
+        #expect(await registry.registered.isEmpty)
+        task.cancel(); await task.value
+    }
+
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set() { lock.withLock { value = true } }
+        var isSet: Bool { lock.withLock { value } }
+    }
+
     @Test func drainStopsIdleRunnersLetsBusyOnesFinishThenReturns() async {
         let registry = FakeRegistry(), host = FakeHost()
         let envs = [environment("default"), environment("lean", memory: 2 * gib, isDefault: false)]
