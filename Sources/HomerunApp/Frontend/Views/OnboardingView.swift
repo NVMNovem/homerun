@@ -59,7 +59,7 @@ struct OnboardingView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(model.working)
             } else if model.agentRegistered {
-                Text("The agent is allowed but does not answer yet. If macOS asked, allow Homerun under System Settings, General, Login Items.")
+                Text("The agent is allowed but does not answer yet. Under System Settings, General, Login Items, allow Homerun; if it is on but "not running in the background", switch it off and on again.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let problem = model.agentProblem {

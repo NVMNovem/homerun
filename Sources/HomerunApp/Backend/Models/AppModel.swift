@@ -141,7 +141,13 @@ final class AppModel {
             try? registration.unregister()
             try? await Task.sleep(for: .seconds(1))
             try registration.register()
-            try? await Task.sleep(for: .seconds(2))
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .seconds(1))
+                if (try? await XPCAgentConnection().systemFacts()) != nil { return }
+            }
+            // Registered, but macOS did not start it: switching it off and on in Login Items does.
+            registration.openLoginItems()
+            throw AppError("macOS registered the agent but did not start it. Switch Homerun off and on again under System Settings, General, Login Items (opened for you).")
         }
     }
 

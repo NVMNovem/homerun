@@ -7,6 +7,8 @@ public protocol AgentService: Sendable {
     var isRegistered: Bool { get }
     func register() throws
     func unregister() throws
+    /// Opens System Settings, General, Login Items.
+    func openLoginItems()
 }
 
 /// Where command output goes. Standard output, or a buffer in tests.

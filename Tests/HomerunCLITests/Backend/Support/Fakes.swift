@@ -57,6 +57,8 @@ final class FakeService: AgentService, @unchecked Sendable {
     var registrations = 0
     func register() throws { isRegistered = true; registrations += 1 }
     func unregister() throws { isRegistered = false }
+    var loginItemsOpened = 0
+    func openLoginItems() { loginItemsOpened += 1 }
 }
 
 final class BufferOutput: OutputSink, @unchecked Sendable {

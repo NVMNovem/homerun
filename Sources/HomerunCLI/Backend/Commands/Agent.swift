@@ -36,6 +36,8 @@ struct AgentReset: AsyncParsableCommand {
             }
             if attempt < attempts { try await Task.sleep(for: pause) }
         }
-        throw fail("the Homerun agent did not start. Try `homerun doctor`.")
+        // Registered, but macOS did not start it: switching it off and on in Login Items does.
+        env.service.openLoginItems()
+        throw fail("macOS registered the agent but did not start it. Switch Homerun off and on again under System Settings, General, Login Items (opened for you), then run `homerun doctor`.")
     }
 }
