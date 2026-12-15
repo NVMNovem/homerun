@@ -32,6 +32,10 @@ public struct LaunchAgentRegistration: Sendable {
 
     public func unregister() throws { try service.unregister() }
 
+    /// System Settings, General, Login Items: where the person allows the agent, or switches it
+    /// off and on when macOS registered it but did not start it (seen after unregister/register).
+    public func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+
     public enum RegistrationError: Error, CustomStringConvertible {
         case needsApproval
         case failed(String)

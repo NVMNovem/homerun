@@ -130,6 +130,14 @@ import Testing
         #expect(output.errors.joined().contains("an older Homerun"))
     }
 
+    @Test func agentResetOpensLoginItemsWhenMacOSDoesNotStartTheAgent() async throws {
+        await agent.setReachable(false)
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output)
+        await #expect(throws: (any Error).self) { try await AgentReset.reset(.current, attempts: 2, pause: .milliseconds(1)) }
+        #expect(service.loginItemsOpened == 1)
+        #expect(output.errors.joined().contains("off and on again"))
+    }
+
     @Test func signOut() async throws {
         try await run(["sign-out"])
         #expect(await agent.signOuts == 1)

@@ -19,10 +19,18 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
         public let description: String
     }
 
-    /// Calls the agent once; whichever of the reply and the connection error comes first wins.
-    fileprivate func call<T: Sendable>(_ body: @escaping (AgentXPCProtocol, @escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
+    /// Calls the agent once; whichever of the reply, the connection error and the timeout comes
+    /// first wins. Without a timeout a call hangs for good when launchd accepts the message but
+    /// cannot start the agent (waiting for approval in Login Items, say).
+    fileprivate func call<T: Sendable>(timeout: Int? = 30,
+                                       _ body: @escaping (AgentXPCProtocol, @escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once(continuation)
+            if let timeout {
+                DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) {
+                    once.resume(.failure(AgentError(description: "the Homerun agent did not answer within \(timeout) s. launchd has not started it: switch Homerun off and on again under System Settings, General, Login Items (it says \"not running in the background\" until then).")))
+                }
+            }
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
                 once.resume(.failure(AgentError(description: "the Homerun agent is not reachable (\(error.localizedDescription))")))
             }
@@ -45,11 +53,12 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
     }
 
     public func status() async throws -> RunnerPoolStatus {
-        try await call { agent, done in agent.status { done(self.decode($0, $1)) } }
+        try await call(timeout: 10) { agent, done in agent.status { done(self.decode($0, $1)) } }
     }
     public func start() async throws { try await call { agent, done in agent.start { done(self.check($0)) } } }
     public func stop(drain: Bool) async throws {
-        try await call { agent, done in agent.stop(drain: drain) { done(self.check($0)) } }
+        // Draining waits for running jobs.
+        try await call(timeout: nil) { agent, done in agent.stop(drain: drain) { done(self.check($0)) } }
     }
     public func configuration() async throws -> PoolConfiguration? {
         try await call { agent, done in agent.configuration { done(self.decode($0, $1)) } }
@@ -65,7 +74,8 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
         try await call { agent, done in agent.startServiceSignIn(service.absoluteString) { done(self.decode($0, $1)) } }
     }
     public func finishServiceSignIn() async throws -> String {
-        try await call { agent, done in
+        // Waits for the person to enter the code on GitHub.
+        try await call(timeout: nil) { agent, done in
             agent.finishServiceSignIn { login, error in
                 done(error.map { .failure(AgentError(description: $0)) } ?? .success(login ?? ""))
             }
@@ -75,7 +85,7 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
         try await call { agent, done in agent.signOutOfService { done(self.check($0)) } }
     }
     public func systemFacts() async throws -> SystemFacts {
-        try await call { agent, done in agent.systemFacts { done(self.decode($0, $1)) } }
+        try await call(timeout: 10) { agent, done in agent.systemFacts { done(self.decode($0, $1)) } }
     }
     public func logs(runner: String?, lines: Int) async throws -> String {
         try await call { agent, done in

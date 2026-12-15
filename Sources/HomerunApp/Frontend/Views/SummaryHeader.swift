@@ -29,7 +29,7 @@ extension StatusSummary.Tone {
     var color: Color {
         switch self {
         case .idle: .green
-        case .working: .blue
+        case .working: .homerun
         case .off: .secondary
         case .attention: .orange
         }
@@ -43,7 +43,7 @@ struct RunnerRow: View {
     var body: some View {
         HStack {
             Image(systemName: runner.state.symbolName)
-                .foregroundStyle(runner.state == .busy ? .blue : .secondary)
+                .foregroundStyle(runner.state == .busy ? Color.homerun : Color.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text(runner.state.title).font(.callout)
                 Text("\(runner.environment) · \(runner.target)")

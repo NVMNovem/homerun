@@ -12,6 +12,7 @@ struct LaunchAgentService: AgentService {
     var isRegistered: Bool { registration.isRegistered }
     func register() throws { try registration.register() }
     func unregister() throws { try registration.unregister() }
+    func openLoginItems() { registration.openLoginItems() }
 }
 
 @main
