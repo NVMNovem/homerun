@@ -31,20 +31,22 @@ jobs:
     runs-on: [self-hosted, homerun]
 ```
 
-## Try it (Phase 1)
+## Try it (preview)
 
 ```sh
-Scripts/make-bundle.sh
-alias homerun=.build/Homerun.app/Contents/MacOS/homerun
-homerun setup --repo you/private-repo --image ~/path/to/golden.ext4
-homerun sign-in          # Novem's shared service; install the Homerun App on the repo first
-# or: homerun token set  # a fine-grained token instead (read without echo, kept in the Keychain)
-homerun start
+curl -fsSL https://homerun.novem.international/install | bash
+homerun sign-in          # Novem's shared service; install the Homerun App on your org or repos first
+homerun setup --org YourOrg --runner-group 3 --image ~/path/to/golden.ext4
 homerun status
 ```
 
-The kernel and the runner image are not built by Homerun yet; see
-[Docs/ManualTests/README.md](Docs/ManualTests/README.md).
+The installer puts Homerun.app in `~/Applications` and a `homerun` command in `~/.local/bin`; run it
+again to update. The preview is built from `main` by CI, ad-hoc signed and not notarized.
+`homerun token set` (a fine-grained token, read without echo) works instead of `sign-in`.
+
+Homerun does not build the kernel and the runner image yet; see
+[Docs/ManualTests/README.md](Docs/ManualTests/README.md). To build from source instead:
+`Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
 
 ## Layout
 

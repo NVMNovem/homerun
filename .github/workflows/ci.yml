@@ -17,8 +17,12 @@ jobs:
   macos:
     name: Full package on macOS
     runs-on: macos-26
+    permissions:
+      contents: write   # the preview release, on pushes to main only
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # `git describe` names the version
       - run: swift --version
       - run: swift build --build-tests
       - run: swift test --skip-build --parallel
@@ -32,3 +36,16 @@ jobs:
           echo "$out"
           # The agent is not running on CI: doctor must run its checks and fail on "Agent".
           test $code -eq 1 && echo "$out" | grep -q "FAIL  Agent"
+      - name: Publish the preview release (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ditto -c -k --keepParent .build/Homerun.app Homerun.zip
+          notes="Built from ${GITHUB_SHA::7} on main. Ad-hoc signed, not notarized. Install: curl -fsSL https://homerun.novem.international/install | bash"
+          if gh release view preview >/dev/null 2>&1; then
+            gh release edit preview --notes "$notes" --target "$GITHUB_SHA"
+          else
+            gh release create preview --prerelease --title "Preview" --notes "$notes" --target "$GITHUB_SHA"
+          fi
+          gh release upload preview Homerun.zip --clobber
