@@ -37,12 +37,22 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "This build is Homerun $version (build ${{ github.run_number }})."
       - run: swift --version
+      # Dependencies (Containerization, swift-nio, …) are most of the build. Restore the last
+      # .build for these exact versions; SwiftPM then rebuilds only what changed.
+      - name: Restore the build cache
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-macos-26-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: spm-macos-26-${{ hashFiles('Package.resolved') }}-
       - run: swift build --build-tests
       - run: swift test --skip-build --parallel
       - name: Bundle (ad-hoc signed)
         env:
           HOMERUN_VERSION: ${{ steps.version.outputs.version }}
           HOMERUN_BUILD: ${{ github.run_number }}
+          # Releases are optimised; a pull request's bundle reuses the debug build for the smoke test.
+          HOMERUN_CONFIGURATION: ${{ github.event_name == 'push' && 'release' || 'debug' }}
         run: Scripts/make-bundle.sh
       - name: CLI smoke test (async subcommands run)
         run: |

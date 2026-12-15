@@ -18,12 +18,11 @@ VERSION="${HOMERUN_VERSION:-$(cat VERSION)-dev+$(git rev-parse --short HEAD 2>/d
 BUILD="${HOMERUN_BUILD:-0}"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 BUILT_AT="$(date -u '+%Y-%m-%d %H:%M UTC')"
+# release for anything people install; CI's pull requests use debug, which the tests already built.
+CONFIGURATION="${HOMERUN_CONFIGURATION:-release}"
 
-swift build -c release --product homerun
-swift build -c release --product homerund
-swift build -c release --product homerun-vm
-swift build -c release --product HomerunApp
-BIN="$(swift build -c release --show-bin-path)"
+swift build -c "$CONFIGURATION"
+BIN="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Library/LaunchAgents"
