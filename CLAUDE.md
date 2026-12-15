@@ -17,5 +17,9 @@ the source tree as `<Module>Tests`.
 - **Only homerund** registers runners or starts VMs; the CLI and app ask it over XPC.
 - **Cleanup runs detached** from the cancelled task, or its network calls fail and runners leak.
 - **HomerunCore and HomerunCLI stay Foundation-only** (plus ArgumentParser), so their tests run on Linux.
-- **No `Manager` suffix** on core types. No Docker. No crash upload.
+- **Runners run only in Apple's Containerization** (Linux VMs) or Virtualization.framework (macOS
+  VMs). Never Docker, Podman, Colima or any other container runtime for runners or jobs; job
+  `container:` and `services:` stay unsupported. (homerun-service's Dockerfile only hosts the
+  service and is a separate matter.)
+- **No `Manager` suffix** on core types. No crash upload.
 - Containerization is pinned exactly (its API is only stable within a minor version).
