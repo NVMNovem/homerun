@@ -85,6 +85,21 @@ import Testing
         #expect(output.errors.joined().contains("expired"))
     }
 
+    @Test func aFreshlyRegisteredAgentIsWaitedFor() async throws {
+        await agent.setStartingCalls(3)
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output)
+        try await ensureAgent(.current, attempts: 5, pause: .milliseconds(1))
+        #expect(service.registrations == 1)
+        #expect(await agent.startingCalls == 0)
+    }
+
+    @Test func anAgentThatNeverStartsIsReported() async throws {
+        await agent.setReachable(false)
+        CLIEnvironment.current = CLIEnvironment(connection: agent, service: service, output: output)
+        await #expect(throws: (any Error).self) { try await ensureAgent(.current, attempts: 3, pause: .milliseconds(1)) }
+        #expect(output.errors.joined().contains("did not start"))
+    }
+
     @Test func signOut() async throws {
         try await run(["sign-out"])
         #expect(await agent.signOuts == 1)

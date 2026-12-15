@@ -43,10 +43,7 @@ struct Setup: AsyncParsableCommand {
         let path = (image as NSString).expandingTildeInPath
         guard env.fileExists(path) else { throw fail("no image at \(path)") }
 
-        if !env.service.isRegistered {
-            do { try env.service.register() } catch { throw fail("could not register the agent with launchd: \(error)") }
-            env.output.line("Registered the Homerun agent (it starts at login).")
-        }
+        try await ensureAgent(env)
         let facts = try await env.connection.systemFacts()
         let budget = MemoryBudget(installedBytes: facts.memoryBytes)
         let scope: RunnerScope = org.map { .organization(name: $0, runnerGroupID: runnerGroup!) } ?? .repositories(repos)

@@ -37,7 +37,14 @@ actor FakeAgent: AgentConnection {
         return "vdkdamian"
     }
     func signOutOfService() async throws { signOuts += 1 }
-    func systemFacts() async throws -> SystemFacts { guard reachable else { throw Unreachable() }; return facts }
+    /// The next this many calls to systemFacts fail, as while launchd is still starting the agent.
+    var startingCalls = 0
+    func setStartingCalls(_ n: Int) { startingCalls = n }
+    func systemFacts() async throws -> SystemFacts {
+        if startingCalls > 0 { startingCalls -= 1; throw Unreachable() }
+        guard reachable else { throw Unreachable() }
+        return facts
+    }
     func logs(runner: String?, lines: Int) async throws -> String { "log \(runner ?? "agent") \(lines)" }
 }
 
