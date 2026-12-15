@@ -11,6 +11,8 @@ final class AppModel {
     // From the agent (nil: not reachable).
     private(set) var status: RunnerPoolStatus?
     private(set) var agentFacts: SystemFacts?
+    /// Why the last call to the agent failed, shown while it does not answer; nil when it did.
+    private(set) var agentProblem: String?
     private(set) var configuration: PoolConfiguration?
     // Seen by the app itself.
     private(set) var localFacts: SystemFacts
@@ -50,12 +52,17 @@ final class AppModel {
         StatusSummary.make(status: status, facts: agentFacts, configuration: configuration)
     }
 
+    /// Why the agent launchd runs is not this app's (another copy of Homerun.app, another
+    /// build); nil when it is, or when it cannot be asked.
+    var agentMismatch: String? { agentFacts.flatMap { AgentClient.current.mismatch($0) } }
+
     var onboardingStep: OnboardingStep {
-        Onboarding.step(localFacts: localFacts, agentFacts: agentFacts, agentRegistered: agentRegistered,
+        if agentMismatch != nil { return .agent }
+        return Onboarding.step(localFacts: localFacts, agentFacts: agentFacts, agentRegistered: agentRegistered,
                         configuration: configuration)
     }
 
-    var checks: [DoctorCheck] { Doctor.check(agentFacts ?? localFacts) }
+    var checks: [DoctorCheck] { Doctor.check(agentFacts ?? localFacts, client: agentFacts == nil ? nil : .current) }
 
     var budget: MemoryBudget { MemoryBudget(installedBytes: localFacts.memoryBytes) }
 
@@ -83,18 +90,24 @@ final class AppModel {
     func refresh(full: Bool = true) async {
         agentRegistered = registration.isRegistered
         if full { localFacts = MacSystemFacts.gather(paths: paths) }
-        do {
-            status = try await connection.status()
-            if full || agentFacts == nil {
-                agentFacts = try await connection.systemFacts()
-                configuration = try await connection.configuration()
-            }
-        } catch {
+        // Each call on its own, so one failing (and saying why) does not hide what the others return.
+        var problem: String?
+        do { status = try await connection.status() } catch {
             status = nil
-            agentFacts = nil
-            // An XPC connection that failed to look the agent up stays invalid; start afresh.
-            connection = XPCAgentConnection()
+            problem = "status: \(error)"
         }
+        if full || agentFacts == nil {
+            do { agentFacts = try await connection.systemFacts() } catch {
+                agentFacts = nil
+                problem = problem ?? "system facts: \(error)"
+            }
+            do { configuration = try await connection.configuration() } catch {
+                problem = problem ?? "configuration: \(error)"
+            }
+        }
+        agentProblem = problem
+        // An XPC connection that failed to look the agent up stays invalid; start afresh.
+        if problem != nil { connection = XPCAgentConnection() }
         loaded = true
         if onboardingStep == .done { firstRunFinished = true }
     }
@@ -118,6 +131,17 @@ final class AppModel {
             try registration.register()
             // launchd starts the agent on demand; give it a moment before the next refresh.
             try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// Registers the agent again from this app, as `homerun agent reset` does: launchd keeps
+    /// running it from whichever Homerun.app registered it first. Running jobs stop.
+    func resetAgent() {
+        perform { [self] in
+            try? registration.unregister()
+            try? await Task.sleep(for: .seconds(1))
+            try registration.register()
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 

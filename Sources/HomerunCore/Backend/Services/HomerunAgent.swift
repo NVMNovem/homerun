@@ -319,6 +319,8 @@ public actor HomerunAgent: AgentConnection {
 
     public func systemFacts() async throws -> SystemFacts {
         var facts = deps.facts()
+        facts.agentBuild = BuildInfo.current.description
+        facts.agentBundle = Bundle.main.bundlePath
         let configuration = try? deps.configurationFile.load()
         if let configuration {
             facts.configurationProblem = ConfigurationFile.problem(in: configuration)

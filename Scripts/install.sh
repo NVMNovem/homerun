@@ -46,10 +46,13 @@ exec "$APP_DIR/Homerun.app/Contents/MacOS/homerun" "\$@"
 EOF
 chmod 755 "$BIN_DIR/homerun"
 
-# An update: restart a running agent so it runs the new version. Running jobs are stopped.
+# An update: register the agent again from the new app, so launchd runs the new version from
+# here and not from whichever copy registered it first (an older build from source, say).
+# Running jobs are stopped.
 if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-    echo "Restarting the Homerun agent…"
-    launchctl kickstart -k "gui/$(id -u)/$LABEL" || true
+    echo "Restarting the Homerun agent from the new app…"
+    "$APP_DIR/Homerun.app/Contents/MacOS/homerun" agent reset \
+        || echo "The agent did not restart; open Homerun, it shows what to do."
 fi
 
 version="$(defaults read "$APP_DIR/Homerun.app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo "?")"

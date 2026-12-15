@@ -51,11 +51,28 @@ struct OnboardingView: View {
         case .agent:
             Text("Homerun runs jobs from a small background agent. It starts at login and keeps serving when this window or the app is closed.")
                 .fixedSize(horizontal: false, vertical: true)
-            if model.agentRegistered {
+            if let mismatch = model.agentMismatch {
+                Text(mismatch)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Run the agent from this app") { model.resetAgent() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.working)
+            } else if model.agentRegistered {
                 Text("The agent is allowed but does not answer yet. If macOS asked, allow Homerun under System Settings, General, Login Items.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                checkAgain
+                if let problem = model.agentProblem {
+                    Text(problem)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    checkAgain
+                    Button("Restart the agent") { model.resetAgent() }.disabled(model.working)
+                }
             } else {
                 Text("macOS may ask you to allow it under System Settings, General, Login Items. Homerun opens that page if so.")
                     .foregroundStyle(.secondary)

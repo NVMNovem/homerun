@@ -28,7 +28,8 @@ enum HomerunMain {
                 open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                 open.arguments = [url.absoluteString]
                 try? open.run()
-            })
+            },
+            client: .current)
         do {
             var command = try HomerunCommand.parseAsRoot()
             if var asyncCommand = command as? AsyncParsableCommand {
