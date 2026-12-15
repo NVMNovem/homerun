@@ -92,9 +92,12 @@ public actor RunnerPool {
 
     /// Stops taking new jobs: idle runners are stopped, busy ones finish their job, then ``run()``
     /// returns. Cancelling the task that runs the pool instead stops busy runners too.
+    /// Also before the pool serves (it is still reconciling): then it never starts serving, and
+    /// whoever awaits ``run()`` is not left waiting for a pool that ignored the request.
     public func drain() {
-        guard serving, !draining else { return }
+        guard !draining else { return }
         draining = true
+        guard serving else { return }
         log("draining: no new jobs; running jobs finish")
         stopIdle()
         publish()
@@ -125,6 +128,7 @@ public actor RunnerPool {
             publish()
             return
         }
+        if draining { publish(); return }
         serving = true
         publish()
 
