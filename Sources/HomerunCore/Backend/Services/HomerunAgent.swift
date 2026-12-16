@@ -22,6 +22,8 @@ public actor HomerunAgent: AgentConnection {
         public var sleep: RunnerPool.Sleep
         /// Where and how environment images are built. Nil: this agent does not build images.
         public var imageBuild: ImageBuildSetup?
+        /// Opens the Homerun service's job-event WebSocket. Nil: no pushed events (polling only).
+        public var eventSockets: (any EventSocketConnector)?
 
         public init(configurationFile: ConfigurationFile, credentials: any CredentialStore, host: any VirtualMachineHost,
                     budget: MemoryBudget, machineID: String,
@@ -30,8 +32,9 @@ public actor HomerunAgent: AgentConnection {
                     serviceAccountFile: ServiceAccountFile? = nil, transport: any HTTPTransport = URLSessionTransport(),
                     log: @escaping @Sendable (String) -> Void = { _ in },
                     sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) },
-                    imageBuild: ImageBuildSetup? = nil) {
+                    imageBuild: ImageBuildSetup? = nil, eventSockets: (any EventSocketConnector)? = nil) {
             self.imageBuild = imageBuild
+            self.eventSockets = eventSockets
             self.configurationFile = configurationFile
             self.credentials = credentials
             self.host = host
@@ -76,6 +79,8 @@ public actor HomerunAgent: AgentConnection {
     private var builder: ImageBuilder?
     private var pool: RunnerPool?
     private var poolTask: Task<Void, Never>?
+    private var events: JobEventStream?
+    private var eventsTask: Task<Void, Never>?
     private var lastProblem: String?
     private var tokenExpiry: Date?
     private var pendingSignIn: PendingSignIn?
@@ -122,12 +127,15 @@ public actor HomerunAgent: AgentConnection {
             await pool.run()
             await self?.poolEnded()
         }
+        if case let .service(url) = source { startEvents(service: url, configuration: configuration, pool: pool) }
         // An environment whose image was never built (the first run) gets one now.
         await startBuilds(configuration.environments.filter { $0.recipe != nil && !$0.hasImage })
     }
 
     public func stop(drain: Bool) async throws {
         guard let task = poolTask, let pool else { return }
+        // Stopping on purpose: `bye` first, so the watchdog does not route jobs around this Mac.
+        await events?.stop()
         if drain { await pool.drain() } else { task.cancel() }
         await task.value
     }
@@ -374,6 +382,37 @@ public actor HomerunAgent: AgentConnection {
 
     /// A running pool keeps the registry it started with; restart it so a new credential applies.
     /// Running jobs finish first.
+    /// Job events and heartbeats over the Homerun service's WebSocket (M3.6), next to the pool.
+    private func startEvents(service: URL, configuration: PoolConfiguration, pool: RunnerPool) {
+        guard let connector = deps.eventSockets else { return }
+        let credentials = deps.credentials, machineID = deps.machineID
+        let stream = JobEventStream(
+            serviceURL: service,
+            session: {
+                guard let session = try credentials.serviceSession() else { throw HomerunError.noCredentials }
+                return session
+            },
+            connector: connector,
+            hello: {
+                JobEventFrame.Hello(mac: machineID, targets: configuration.scope.targets,
+                                    variable: configuration.fallbackVariable, serving: await pool.status.serving)
+            },
+            handlers: .init(
+                onJob: { frame in
+                    guard let job = frame.queuedJob else { return }
+                    await pool.jobEvent(job, action: frame.action)
+                },
+                onWelcome: { welcome in
+                    guard !welcome.fallback_active.isEmpty else { return }
+                    await pool.takeBackVariable(at: welcome.fallback_active)
+                },
+                onConnection: { connected in await pool.setEventsConnected(connected) },
+                serving: { await pool.status.serving }),
+            sleep: deps.sleep, log: deps.log)
+        events = stream
+        eventsTask = Task { await stream.run() }
+    }
+
     private func restartIfServing() async throws {
         guard poolTask != nil else { return }
         try await stop(drain: true)
@@ -383,6 +422,10 @@ public actor HomerunAgent: AgentConnection {
     private func poolEnded() {
         poolTask = nil
         pool = nil
+        if let events { Task { await events.stop() } }
+        eventsTask?.cancel()
+        events = nil
+        eventsTask = nil
         deps.log("stopped serving")
     }
 }

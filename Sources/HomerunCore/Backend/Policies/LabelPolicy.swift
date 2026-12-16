@@ -40,11 +40,12 @@ public enum LabelPolicy {
     }
 
     /// Whether a runner with `runnerLabels` can take a job that asked for `jobLabels`: every label
-    /// the job names must be on the runner. A job that does not ask for `self-hosted` is for
+    /// the job names must be on the runner. A job must ask for `self-hosted` or for `homerun`
+    /// (`runs-on: ${{ vars.HOMERUN_RUNNER }}` gives just `homerun`); anything else is for
     /// GitHub-hosted runners and never matches.
     public static func matches(job jobLabels: [String], runner runnerLabels: [String]) -> Bool {
         let job = Set(jobLabels.map { $0.lowercased() })
-        guard job.contains("self-hosted") else { return false }
+        guard job.contains("self-hosted") || job.contains(product) else { return false }
         return job.isSubset(of: Set(runnerLabels.map { $0.lowercased() }))
     }
 

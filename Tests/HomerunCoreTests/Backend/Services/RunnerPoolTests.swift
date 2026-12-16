@@ -177,6 +177,57 @@ import Testing
         task.cancel(); await task.value
     }
 
+    @Test func aPushedQueuedJobStartsARunnerWithoutWaitingForAPoll() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let repo = RunnerTarget.repository(owner: "vdk", name: "app")
+        // Polls once at start (nothing queued yet), then not for 30 s.
+        let pool = RunnerPool(configuration: PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [environment()]),
+                              registry: registry, host: host, budget: MemoryBudget(installedBytes: 16 * gib), machineID: "mac1",
+                              sleep: { _ in try await Task.sleep(for: .seconds(30)) })
+        let task = Task { await pool.run() }
+        #expect(await eventually { await pool.status.serving })
+        try? await Task.sleep(for: .milliseconds(50))
+        // Routed by `vars.HOMERUN_RUNNER`: just `homerun`.
+        let job = QueuedJob(id: 7, runID: 70, labels: ["homerun"], target: repo)
+        await pool.jobEvent(job, action: "completed")
+        await pool.jobEvent(QueuedJob(id: 8, runID: 80, labels: ["homerun"], target: .repository(owner: "vdk", name: "other")),
+                            action: "queued")
+        #expect(await host.machines.isEmpty)
+        await pool.jobEvent(job, action: "queued")
+        await pool.jobEvent(job, action: "queued")
+        #expect(await host.machines.count == 1)
+        #expect(await registry.registered.first?.target == repo)
+        task.cancel(); await task.value
+    }
+
+    @Test func anOrganisationIgnoresPushedJobsItsWarmRunnerTakes() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let pool = pool(Self.org, registry: registry, host: host)
+        let task = Task { await pool.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await pool.jobEvent(QueuedJob(id: 9, runID: 90, labels: ["homerun"], target: .repository(owner: "NVMNovem", name: "app")),
+                            action: "queued")
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await host.machines.count == 1)
+        task.cancel(); await task.value
+    }
+
+    @Test func theVariableIsTakenBackWhereTheWatchdogSwitchedIt() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let pool = pool(Self.org, registry: registry, host: host, fallback: FallbackVariable())
+        let task = Task { await pool.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        // Not announced yet: the first listening runner sets it anyway.
+        await pool.takeBackVariable(at: ["NVMNovem"])
+        #expect(await registry.variables == ["ubuntu-24.04"])
+        await host.machines[0].listen()
+        #expect(await eventually { await registry.variables == ["ubuntu-24.04", "homerun"] })
+        await pool.takeBackVariable(at: ["other-org"])
+        await pool.takeBackVariable(at: ["nvmnovem"])
+        #expect(await registry.variables == ["ubuntu-24.04", "homerun", "homerun"])
+        task.cancel(); await task.value
+    }
+
     @Test func aPublicRepositoryIsRefusedUnlessOverridden() async {
         let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
         let repo = RunnerTarget.repository(owner: "vdk", name: "oss")
