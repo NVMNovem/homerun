@@ -44,6 +44,11 @@ import Testing
 
         let elsewhere = SystemFacts(agentBuild: client.build, agentBundle: "/Users/me/src/homerun/.build/Homerun.app")
         #expect(client.mismatch(elsewhere)?.contains(".build/Homerun.app") == true)
+        // Updated on disk while this process kept running: reopen, no reset.
+        let stale = AgentClient(build: client.build, bundle: client.bundle, installedBuild: "Homerun 0.0.4 (build 32)")
+        let updatedAgent = SystemFacts(agentBuild: "Homerun 0.0.4 (build 32)", agentBundle: client.bundle)
+        #expect(stale.mismatch(updatedAgent)?.contains("Quit Homerun and open it again") == true)
+        #expect(stale.mismatch(updatedAgent)?.contains("agent reset") == false)
         // Without a client (tests, older callers) nothing is compared.
         #expect(Doctor.check(old).allSatisfy { $0.outcome == .ok })
     }

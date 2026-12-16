@@ -19,7 +19,7 @@ struct AgentReset: AsyncParsableCommand {
         try await Self.reset(CLIEnvironment.current)
     }
 
-    static func reset(_ env: CLIEnvironment, attempts: Int = 20, pause: Duration = .milliseconds(500)) async throws {
+    static func reset(_ env: CLIEnvironment, attempts: Int = 60, pause: Duration = .milliseconds(500)) async throws {
         // Unregistering stops the old agent (it removes its runners first); it may not be ours.
         try? env.service.unregister()
         try await Task.sleep(for: pause)

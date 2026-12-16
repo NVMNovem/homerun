@@ -55,9 +55,14 @@ struct OnboardingView: View {
                 Text(mismatch)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Run the agent from this app") { model.resetAgent() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.working)
+                if AgentClient.current.isOutdated {
+                    Button("Reopen Homerun") { AppRelauncher.relaunch() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Run the agent from this app") { model.resetAgent() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.working)
+                }
             } else if model.agentRegistered {
                 Text("The agent is allowed but does not answer yet. Under System Settings, General, Login Items, allow Homerun; if it is on but not running in the background, switch it off and on again.")
                     .foregroundStyle(.secondary)

@@ -126,16 +126,28 @@ public enum Doctor {
 public struct AgentClient: Sendable, Equatable {
     public var build: String
     public var bundle: String?
+    /// The build of `bundle` as it is on disk now. Differs from `build` when Homerun was updated
+    /// while this process kept running: then this process is the old one.
+    public var installedBuild: String?
 
-    public init(build: String, bundle: String?) {
+    public init(build: String, bundle: String?, installedBuild: String? = nil) {
         self.build = build
         self.bundle = bundle
+        self.installedBuild = installedBuild
     }
 
-    /// This process's, from its bundle.
+    /// This process's, from its bundle; the installed build is read from disk again.
     public static var current: AgentClient {
-        AgentClient(build: BuildInfo.current.description, bundle: Bundle.main.bundlePath)
+        let path = Bundle.main.bundlePath
+        let plist = URL(fileURLWithPath: path).appendingPathComponent("Contents/Info.plist")
+        let installed = (try? Data(contentsOf: plist))
+            .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+            .map { BuildInfo(info: $0).description }
+        return AgentClient(build: BuildInfo.current.description, bundle: path, installedBuild: installed)
     }
+
+    /// Homerun was updated on disk while this process kept running the old version.
+    public var isOutdated: Bool { installedBuild.map { $0 != build } ?? false }
 
     /// Why the agent is not this one's, for a person; nil when it is. launchd runs the agent from
     /// whichever Homerun.app registered it first, such as an older build from source.
@@ -143,6 +155,9 @@ public struct AgentClient: Sendable, Equatable {
         let sameBuild = facts.agentBuild == build
         let sameBundle = facts.agentBundle == nil || bundle == nil || facts.agentBundle == bundle
         if sameBuild && sameBundle { return nil }
+        if isOutdated, sameBundle, facts.agentBuild == installedBuild {
+            return "Homerun was updated to \(installedBuild ?? "a newer build") while this window kept running \(build). Quit Homerun and open it again."
+        }
         let agent = facts.agentBuild ?? "an older Homerun"
         let place = facts.agentBundle.map { " from \($0)" } ?? ""
         return "launchd runs the agent\(place) (\(agent)), not this \(build). Run `homerun agent reset` to run it from this app."
