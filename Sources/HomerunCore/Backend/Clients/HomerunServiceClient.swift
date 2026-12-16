@@ -85,6 +85,42 @@ public struct HomerunServiceClient: RunnerRegistry {
         return RunnerGroupFacts(id: reply.id, name: reply.name, allowsPublicRepositories: reply.allows_public_repositories)
     }
 
+    // MARK: Setup pickers
+
+    public func accounts() async throws -> [AccountChoice] {
+        struct Reply: Decodable { struct Account: Decodable { let login: String; let type: String }; let accounts: [Account] }
+        let reply: Reply = try await call("GET", "/v1/accounts", expect: [200])
+        return reply.accounts.map { AccountChoice(login: $0.login, isOrganization: $0.type == "Organization") }
+    }
+
+    public func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        try Self.checkLogin(organization)
+        struct Reply: Decodable {
+            struct Group: Decodable { let id: Int; let name: String; let allows_public_repositories: Bool }
+            let runner_groups: [Group]
+        }
+        let reply: Reply = try await call("GET", "/v1/orgs/\(organization)/runner-groups", expect: [200])
+        return reply.runner_groups.map { RunnerGroupFacts(id: $0.id, name: $0.name, allowsPublicRepositories: $0.allows_public_repositories) }
+    }
+
+    public func repositories(owner: String) async throws -> [RepositoryChoice] {
+        try Self.checkLogin(owner)
+        struct Reply: Decodable {
+            struct Repo: Decodable { let full_name: String; let `private`: Bool; let default_branch: String? }
+            let repositories: [Repo]
+        }
+        let reply: Reply = try await call("GET", "/v1/accounts/\(owner)/repositories", expect: [200])
+        return reply.repositories.map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private, defaultBranch: $0.default_branch) }
+    }
+
+    /// A login goes into a path: letters, digits and dashes only.
+    static func checkLogin(_ login: String) throws {
+        guard !login.isEmpty, login.count <= 39,
+              login.unicodeScalars.allSatisfy({ ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-" }) else {
+            throw HomerunError.refused("\(login) is not a GitHub account name.")
+        }
+    }
+
     /// Until the service pushes `workflow_job` events over its WebSocket (M3.6), it answers the
     /// same question from its webhook inbox.
     public func queuedJobs(at target: RunnerTarget) async throws -> [QueuedJob] {

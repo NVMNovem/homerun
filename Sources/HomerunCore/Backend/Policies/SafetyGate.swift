@@ -56,7 +56,7 @@ public struct RepositoryFacts: Sendable, Equatable {
     }
 }
 
-public struct RunnerGroupFacts: Sendable, Equatable {
+public struct RunnerGroupFacts: Sendable, Equatable, Codable, Hashable {
     public var id: Int
     public var name: String
     public var allowsPublicRepositories: Bool

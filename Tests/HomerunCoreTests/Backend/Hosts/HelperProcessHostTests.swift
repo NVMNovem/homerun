@@ -4,6 +4,12 @@ import Testing
 
 /// Runs the host against a stand-in `homerun-vm`: a shell script that reads the request and the JIT
 /// config from stdin like the real helper, prints runner-style output, and records what it got.
+///
+/// Serialized with every other test that starts a process (ProcessTests): on Linux, a fork while
+/// another test still has its stand-in open for writing makes that exec fail with "Text file busy".
+@Suite(.serialized) struct ProcessTests {}
+
+extension ProcessTests {
 @Suite struct HelperProcessHostTests {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("homerun-helper-\(UUID())")
 
@@ -149,4 +155,5 @@ import Testing
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(await eventually { FileManager.default.fileExists(atPath: dir.appendingPathComponent("stopped").path) })
     }
+}
 }

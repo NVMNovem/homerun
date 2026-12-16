@@ -111,15 +111,8 @@ public actor HomerunAgent: AgentConnection {
             throw fail("Nothing is set up yet. Run `homerun setup`.")
         }
         if let problem = ConfigurationFile.problem(in: configuration) { throw fail("Invalid configuration: \(problem)") }
-        let source: RunnerSource
-        do {
-            source = try RunnerSource.select(serviceURL: try deps.serviceAccountFile?.load()?.service,
-                                             hasServiceSession: (try deps.credentials.serviceSession()) != nil,
-                                             hasToken: (try deps.credentials.token()) != nil)
-        } catch { throw fail("\(error)") }
-        let registry = deps.makeRegistry(source, deps.credentials) { [weak self] date in
-            Task { await self?.noteTokenExpiry(date) }
-        }
+        let source: RunnerSource, registry: any RunnerRegistry
+        do { (source, registry) = try currentRegistry() } catch { throw fail("\(error)") }
         let pool = RunnerPool(configuration: configuration, registry: registry, host: deps.host, budget: deps.budget,
                               machineID: deps.machineID, sleep: deps.sleep, log: deps.log)
         self.pool = pool
@@ -349,6 +342,28 @@ public actor HomerunAgent: AgentConnection {
     }
 
     // MARK: Private
+
+    /// GitHub access as set up now: the service session, else the token.
+    private func currentRegistry() throws -> (RunnerSource, any RunnerRegistry) {
+        let source = try RunnerSource.select(serviceURL: try deps.serviceAccountFile?.load()?.service,
+                                             hasServiceSession: (try deps.credentials.serviceSession()) != nil,
+                                             hasToken: (try deps.credentials.token()) != nil)
+        return (source, deps.makeRegistry(source, deps.credentials) { [weak self] date in
+            Task { await self?.noteTokenExpiry(date) }
+        })
+    }
+
+    // MARK: Setup pickers
+
+    public func accounts() async throws -> [AccountChoice] { try await currentRegistry().1.accounts() }
+
+    public func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        try await currentRegistry().1.runnerGroups(organization: organization)
+    }
+
+    public func repositories(owner: String) async throws -> [RepositoryChoice] {
+        try await currentRegistry().1.repositories(owner: owner)
+    }
 
     private func fail(_ text: String) -> HomerunError {
         lastProblem = text

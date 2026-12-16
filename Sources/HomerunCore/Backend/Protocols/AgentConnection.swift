@@ -30,6 +30,21 @@ public protocol AgentConnection: Sendable {
     /// Downloads the Linux kernel for job VMs if it is missing. Returns when it is in place;
     /// progress is in ``RunnerPoolStatus/kernelProgress``.
     func installKernel() async throws
+    /// Setup's pickers, answered with the agent's own GitHub access (the service session or the
+    /// token never leave it). Unsupported by older agents: setup falls back to typing.
+    func accounts() async throws -> [AccountChoice]
+    func runnerGroups(organization: String) async throws -> [RunnerGroupFacts]
+    func repositories(owner: String) async throws -> [RepositoryChoice]
     /// The last `lines` lines of the agent's log, or of one runner's console output.
     func logs(runner: String?, lines: Int) async throws -> String
+}
+
+public extension AgentConnection {
+    func accounts() async throws -> [AccountChoice] { throw HomerunError.refused("This agent cannot list accounts.") }
+    func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        throw HomerunError.refused("This agent cannot list runner groups.")
+    }
+    func repositories(owner: String) async throws -> [RepositoryChoice] {
+        throw HomerunError.refused("This agent cannot list repositories.")
+    }
 }

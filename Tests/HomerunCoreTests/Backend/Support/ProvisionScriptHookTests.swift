@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HomerunCore
 
-#if os(Linux) || os(macOS)
+extension ProcessTests {
 @Suite struct ProvisionScriptHookTests {
     /// Runs the job-started hook the way the runner does (bash -e) with a pull request's variables.
     @Test func theHookWritesALineTheParserReads() throws {
@@ -34,4 +34,4 @@ import Testing
             event: "pull_request", runURL: URL(string: "https://github.com/vdk/app/actions/runs/99/attempts/2")))
     }
 }
-#endif
+}

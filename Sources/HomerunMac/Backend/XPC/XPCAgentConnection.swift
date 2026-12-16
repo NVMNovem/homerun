@@ -84,6 +84,15 @@ public final class XPCAgentConnection: AgentConnection, @unchecked Sendable {
     public func signOutOfService() async throws {
         try await call { agent, done in agent.signOutOfService { done(self.check($0)) } }
     }
+    public func accounts() async throws -> [AccountChoice] {
+        try await call { agent, done in agent.accounts { done(self.decode($0, $1)) } }
+    }
+    public func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        try await call { agent, done in agent.runnerGroups(organization) { done(self.decode($0, $1)) } }
+    }
+    public func repositories(owner: String) async throws -> [RepositoryChoice] {
+        try await call { agent, done in agent.repositories(owner) { done(self.decode($0, $1)) } }
+    }
     public func systemFacts() async throws -> SystemFacts {
         try await call(timeout: 10) { agent, done in agent.systemFacts { done(self.decode($0, $1)) } }
     }

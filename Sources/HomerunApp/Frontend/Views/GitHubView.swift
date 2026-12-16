@@ -37,6 +37,10 @@ struct GitHubView: View {
                 ScopeForm(initial: model.configuration.map(ScopeDraft.init) ?? ScopeDraft())
                     .id(model.configuration?.scope)
             }
+
+            if let scope = model.configuration?.scope {
+                SmokeTestSection(scope: scope)
+            }
         }
         .formStyle(.grouped)
     }

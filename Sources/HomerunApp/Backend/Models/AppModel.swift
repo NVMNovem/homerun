@@ -219,6 +219,20 @@ final class AppModel {
         }
     }
 
+    // MARK: Setup pickers
+
+    /// Accounts to offer, organisations first; nil when the agent cannot list them (an older
+    /// agent, or no GitHub access yet): setup then asks to type.
+    func accountChoices() async -> [AccountChoice]? { try? await connection.accounts() }
+
+    func runnerGroupChoices(_ organization: String) async throws -> [RunnerGroupFacts] {
+        try await connection.runnerGroups(organization: organization)
+    }
+
+    func repositoryChoices(_ owner: String) async throws -> [RepositoryChoice] {
+        try await connection.repositories(owner: owner)
+    }
+
     // MARK: Environments
 
     /// Swift releases offered as toolchains, newest first (from swift.org; a fallback offline).
