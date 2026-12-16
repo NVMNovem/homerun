@@ -17,3 +17,6 @@ What the Mac relies on:
   typed confirmation (`publicRepositoryOverrides`). The service refuses public repositories
   otherwise, even if the Mac's own gate were bypassed.
 - A session must not cross the network in the clear: the address is https, or http on localhost.
+- **Setup pickers** use `/v1/accounts`, `/v1/orgs/{org}/runner-groups` and
+  `/v1/accounts/{owner}/repositories`. A service without them (older, or self-hosted and not
+  updated) makes setup fall back to typing the organisation, group id or repositories.

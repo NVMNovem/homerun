@@ -90,6 +90,13 @@ public final class AgentXPCServer: NSObject, NSXPCListenerDelegate, @unchecked S
         func cancelImageBuild(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
             done(reply) { try await self.agent.cancelImageBuild(environment: environment) }
         }
+        func accounts(reply: @escaping @Sendable (Data?, String?) -> Void) { json(reply) { try await self.agent.accounts() } }
+        func runnerGroups(_ organization: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+            json(reply) { try await self.agent.runnerGroups(organization: organization) }
+        }
+        func repositories(_ owner: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+            json(reply) { try await self.agent.repositories(owner: owner) }
+        }
         func installKernel(reply: @escaping @Sendable (String?) -> Void) {
             done(reply) { try await self.agent.installKernel() }
         }

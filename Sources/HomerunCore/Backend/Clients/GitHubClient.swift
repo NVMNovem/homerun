@@ -109,6 +109,36 @@ public struct GitHubClient: RunnerRegistry {
         return RunnerGroupFacts(id: reply.id, name: reply.name, allowsPublicRepositories: reply.allows_public_repositories)
     }
 
+    // MARK: Setup pickers
+
+    /// A fine-grained token belongs to one user and cannot list organisations: the token's user
+    /// only. Setup lets the person type an organisation.
+    public func accounts() async throws -> [AccountChoice] {
+        struct User: Decodable { let login: String }
+        let user: User = try await call("GET", "/user", expect: [200])
+        return [AccountChoice(login: user.login, isOrganization: false)]
+    }
+
+    public func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        try HomerunServiceClient.checkLogin(organization)
+        struct Reply: Decodable {
+            struct Group: Decodable { let id: Int; let name: String; let allows_public_repositories: Bool? }
+            let runner_groups: [Group]
+        }
+        let reply: Reply = try await call("GET", "/orgs/\(organization)/actions/runner-groups?per_page=100", expect: [200])
+        // Unknown means allowed: the safe reading.
+        return reply.runner_groups.map { RunnerGroupFacts(id: $0.id, name: $0.name, allowsPublicRepositories: $0.allows_public_repositories ?? true) }
+    }
+
+    /// The repositories of `owner` the token can see (its first 100).
+    public func repositories(owner: String) async throws -> [RepositoryChoice] {
+        try HomerunServiceClient.checkLogin(owner)
+        struct Repo: Decodable { let full_name: String; let `private`: Bool }
+        let repos: [Repo] = try await call("GET", "/user/repos?per_page=100&sort=full_name", expect: [200])
+        return repos.filter { $0.full_name.lowercased().hasPrefix(owner.lowercased() + "/") }
+            .map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private) }
+    }
+
     // MARK: Queued jobs
 
     /// GitHub has no "queued jobs" endpoint: list queued runs, then each run's jobs (1 + N calls).

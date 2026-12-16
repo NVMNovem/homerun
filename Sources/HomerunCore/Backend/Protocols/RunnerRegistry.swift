@@ -30,4 +30,23 @@ public protocol RunnerRegistry: Sendable {
 
     /// Jobs queued at a repository that no runner has taken yet.
     func queuedJobs(at target: RunnerTarget) async throws -> [QueuedJob]
+
+    // For setup's pickers. Defaults: unsupported, and setup falls back to typing.
+
+    /// Accounts the person may serve, organisations first.
+    func accounts() async throws -> [AccountChoice]
+    /// Every runner group of `organization`.
+    func runnerGroups(organization: String) async throws -> [RunnerGroupFacts]
+    /// Repositories of `owner` that this access can see.
+    func repositories(owner: String) async throws -> [RepositoryChoice]
+}
+
+public extension RunnerRegistry {
+    func accounts() async throws -> [AccountChoice] { throw HomerunError.refused("Listing accounts is not supported here.") }
+    func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
+        throw HomerunError.refused("Listing runner groups is not supported here.")
+    }
+    func repositories(owner: String) async throws -> [RepositoryChoice] {
+        throw HomerunError.refused("Listing repositories is not supported here.")
+    }
 }

@@ -39,6 +39,28 @@ import Testing
         }
     }
 
+    @Test func listsAccountsRunnerGroupsAndRepositoriesForSetup() async throws {
+        let t = RecordingTransport { request in
+            switch request.url.path {
+            case "/v1/accounts": json(200, #"{"accounts":[{"login":"Funico-NV","type":"Organization"},{"login":"vdk","type":"User"}]}"#)
+            case "/v1/orgs/Funico-NV/runner-groups":
+                json(200, #"{"runner_groups":[{"id":1,"name":"Default","allows_public_repositories":true},{"id":3,"name":"funico-mini","allows_public_repositories":false}]}"#)
+            default: json(200, #"{"repositories":[{"full_name":"vdk/app","private":true},{"full_name":"vdk/site","private":false}]}"#)
+            }
+        }
+        let c = client(t)
+        #expect(try await c.accounts() == [AccountChoice(login: "Funico-NV", isOrganization: true), AccountChoice(login: "vdk", isOrganization: false)])
+        let groups = try await c.runnerGroups(organization: "Funico-NV")
+        #expect(groups == [RunnerGroupFacts(id: 1, name: "Default", allowsPublicRepositories: true),
+                           RunnerGroupFacts(id: 3, name: "funico-mini", allowsPublicRepositories: false)])
+        let repos = try await c.repositories(owner: "vdk")
+        #expect(repos == [RepositoryChoice(fullName: "vdk/app", isPrivate: true), RepositoryChoice(fullName: "vdk/site", isPrivate: false)])
+        #expect(t.requests.last?.url.path == "/v1/accounts/vdk/repositories")
+        // A name that would change the path is refused before a call.
+        await #expect(throws: HomerunError.self) { _ = try await c.runnerGroups(organization: "a/../b") }
+        #expect(t.requests.count == 3)
+    }
+
     @Test func aNonAdminIsToldSo() async {
         let t = RecordingTransport { _ in json(403, #"{"reason":"not an admin of o"}"#) }
         do {

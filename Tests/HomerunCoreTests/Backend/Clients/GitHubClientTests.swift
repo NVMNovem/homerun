@@ -8,6 +8,21 @@ import Testing
         GitHubClient(credential: { Redacted(Self.token) }, transport: transport, onTokenExpiry: expiry ?? { _ in })
     }
 
+    @Test func listsForSetupWithTheToken() async throws {
+        let transport = RecordingTransport { request in
+            switch request.url.path {
+            case "/user": json(200, #"{"login":"vdk"}"#)
+            case "/orgs/NVMNovem/actions/runner-groups": json(200, #"{"total_count":1,"runner_groups":[{"id":2,"name":"homerun"}]}"#)
+            default: json(200, #"[{"full_name":"vdk/app","private":true},{"full_name":"other/x","private":true}]"#)
+            }
+        }
+        let c = client(transport)
+        #expect(try await c.accounts() == [AccountChoice(login: "vdk", isOrganization: false)])
+        // A group whose public setting is not reported counts as allowing public repositories.
+        #expect(try await c.runnerGroups(organization: "NVMNovem").first?.allowsPublicRepositories == true)
+        #expect(try await c.repositories(owner: "vdk") == [RepositoryChoice(fullName: "vdk/app", isPrivate: true)])
+    }
+
     @Test(arguments: [
         (RunnerTarget.organization("NVMNovem"), 7, "/orgs/NVMNovem/actions/runners/generate-jitconfig"),
         (RunnerTarget.repository(owner: "vdk", name: "app"), 1, "/repos/vdk/app/actions/runners/generate-jitconfig"),
