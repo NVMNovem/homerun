@@ -30,6 +30,8 @@ import Testing
     @Test func jobsMatchOnlyWhenEveryLabelIsOnTheRunner() {
         let runner = LabelPolicy.labels(for: environment())
         #expect(LabelPolicy.matches(job: ["self-hosted", "homerun"], runner: runner))
+        // `runs-on: ${{ vars.HOMERUN_RUNNER }}` gives just `homerun`.
+        #expect(LabelPolicy.matches(job: ["homerun"], runner: runner))
         #expect(LabelPolicy.matches(job: ["Self-Hosted", "linux", "ARM64"], runner: runner))
         #expect(!LabelPolicy.matches(job: ["self-hosted", "macOS"], runner: runner))
         #expect(!LabelPolicy.matches(job: ["ubuntu-latest"], runner: runner))

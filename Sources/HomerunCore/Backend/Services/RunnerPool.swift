@@ -35,6 +35,10 @@ public actor RunnerPool {
     private var recentJobs: [FinishedJob] = []
     /// Queued job id → the runner started for it.
     private var dispatchedJobs: [Int: String] = [:]
+    /// Queued jobs whose runner is being started right now (a poll and a pushed event may race).
+    private var dispatching: Set<Int> = []
+    /// Pushed job events arrive from the Homerun service; polling is then only a safety net.
+    private var eventsConnected = false
     private var supervisors: [String: Task<Void, Never>] = [:]
     private var serving = false
     private var draining = false
@@ -249,25 +253,70 @@ public actor RunnerPool {
                 for target in configuration.scope.targets {
                     let jobs = try await registry.queuedJobs(at: target)
                     stillQueued.formUnion(jobs.map(\.id))
-                    for job in jobs where !dispatchedJobs.keys.contains(job.id) && !draining {
-                        guard let environment = LabelPolicy.environment(
-                            for: job, in: configuration.environments.filter(\.hasImage),
-                            extra: configuration.extraLabels) else { continue }
-                        guard fits(environment) else { continue }   // the next poll tries again
-                        log("job \(job.id) queued at \(target): starting a \(environment.name) runner")
-                        dispatchedJobs[job.id] = try await launch(environment, at: target, committed: true, warm: false)
-                    }
+                    for job in jobs { try await dispatch(job) }
                 }
                 // Forget jobs that are no longer queued, and jobs whose runner is gone (it took
                 // another job), so those are tried again while they are still queued.
                 dispatchedJobs = dispatchedJobs.filter { stillQueued.contains($0.key) && live[$0.value] != nil }
                 failures = 0
                 clearProblem()
-                try await sleep(.seconds(configuration.pollSeconds))
+                // With pushed events a poll only catches what an event missed.
+                try await sleep(.seconds(eventsConnected ? max(configuration.pollSeconds, Self.pollSecondsWithEvents)
+                                                         : configuration.pollSeconds))
             } catch {
                 guard !Task.isCancelled else { return }
                 failures += 1
                 await backOff(after: failures, error)
+            }
+        }
+    }
+
+    /// How often picked repositories are polled while job events arrive from a Homerun service.
+    public static let pollSecondsWithEvents = 300
+
+    /// Starts a runner for a queued job of a picked repository, unless one was started for it, no
+    /// environment's runner would match it, or it does not fit the budget (the next poll or event
+    /// tries again).
+    private func dispatch(_ job: QueuedJob) async throws {
+        guard !draining, !dispatchedJobs.keys.contains(job.id), !dispatching.contains(job.id) else { return }
+        guard configuration.scope.targets.contains(job.target) else { return }
+        guard let environment = LabelPolicy.environment(
+            for: job, in: configuration.environments.filter(\.hasImage), extra: configuration.extraLabels) else { return }
+        guard fits(environment) else { return }
+        dispatching.insert(job.id)
+        defer { dispatching.remove(job.id) }
+        log("job \(job.id) queued at \(job.target): starting a \(environment.name) runner")
+        dispatchedJobs[job.id] = try await launch(environment, at: job.target, committed: true, warm: false)
+    }
+
+    // MARK: Job events (Homerun service)
+
+    /// A `workflow_job` event pushed by the Homerun service. Picked repositories start a runner for
+    /// a queued job at once instead of at the next poll. Organisations keep a warm runner, which
+    /// GitHub hands the job itself.
+    public func jobEvent(_ job: QueuedJob, action: String) async {
+        guard serving, action == "queued", !configuration.scope.isOrganization else { return }
+        do { try await dispatch(job) } catch {
+            log("job \(job.id): \(error); the next poll tries again")
+        }
+    }
+
+    /// Whether job events are connected; polling slows down while they are.
+    public func setEventsConnected(_ connected: Bool) {
+        eventsConnected = connected
+    }
+
+    /// The Homerun service's watchdog set the routing variable to its fallback while this Mac was
+    /// silent. If the pool had announced serving, it does so again at those targets.
+    public func takeBackVariable(at targets: [String]) async {
+        guard variableSet, let variable = configuration.fallbackVariable else { return }
+        let wanted = Set(targets.map { $0.lowercased() })
+        for target in configuration.scope.targets where wanted.contains(target.description.lowercased()) {
+            do {
+                try await registry.setVariable(at: target, name: variable.name, value: variable.servingValue)
+                log("\(variable.name) at \(target) points at this Mac again (the watchdog had switched it while it was away)")
+            } catch {
+                log("could not set \(variable.name) at \(target): \(error)")
             }
         }
     }

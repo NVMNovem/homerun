@@ -33,7 +33,8 @@ let agent = HomerunAgent(.init(
     imageBuild: .init(
         paths: .init(images: paths.images, downloads: paths.downloads, builds: paths.builds, logs: paths.logs,
                      kernel: paths.kernel, initfs: paths.initfs, store: paths.store),
-        backend: MacImageBuildBackend(paths: paths, host: host, log: log.write))))
+        backend: MacImageBuildBackend(paths: paths, host: host, log: log.write)),
+    eventSockets: URLSessionEventSocketConnector()))
 
 let server = AgentXPCServer(agent: agent, log: log.write)
 server.resume()
