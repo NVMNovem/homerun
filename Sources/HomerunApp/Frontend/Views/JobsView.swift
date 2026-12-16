@@ -8,17 +8,30 @@ struct JobsView: View {
     @State private var log = ""
 
     private var runners: [RunnerSnapshot] { model.status?.runners ?? [] }
+    private var recent: [FinishedJob] { model.status?.recentJobs ?? [] }
 
     var body: some View {
         VSplitView {
             Group {
-                if runners.isEmpty {
+                if runners.isEmpty && recent.isEmpty {
                     ContentUnavailableView("No runners right now", systemImage: "baseball.diamond.bases",
                                            description: Text(model.summary.detail ?? model.summary.title))
                 } else {
                     List(selection: $selected) {
-                        ForEach(runners, id: \.name) { runner in
-                            RunnerRow(runner: runner).tag(runner.name)
+                        Section("Now") {
+                            if runners.isEmpty {
+                                Text(model.summary.detail ?? model.summary.title).foregroundStyle(.secondary)
+                            }
+                            ForEach(runners, id: \.name) { runner in
+                                RunnerRow(runner: runner).tag(runner.name)
+                            }
+                        }
+                        if !recent.isEmpty {
+                            Section("Recent jobs") {
+                                ForEach(Array(recent.enumerated()), id: \.offset) { _, job in
+                                    FinishedJobRow(job: job).selectionDisabled()
+                                }
+                            }
                         }
                     }
                 }

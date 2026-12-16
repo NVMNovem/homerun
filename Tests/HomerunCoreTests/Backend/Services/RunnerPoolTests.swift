@@ -203,6 +203,25 @@ import Testing
         #expect(log.last?.serving == false)
         #expect(log.last?.runners.isEmpty == true)
     }
+
+    @Test func aJobShowsItsRepositoryAndIsRememberedWhenItFinishes() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let p = pool(Self.org, registry: registry, host: host)
+        let task = Task { await p.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let machine = await host.machines[0]
+        let details = JobDetails(repository: "NVMNovem/app", workflow: "CI", branch: "main")
+        machine.runJob()
+        machine.send(.jobDetails(details))
+        #expect(await eventually { await p.status.runners.first?.details == details })
+        #expect(await p.status.runners.first?.jobStartedAt != nil)
+        machine.send(.jobFinished("Failed"))
+        #expect(await eventually { await p.status.recentJobs.count == 1 })
+        let finished = await p.status.recentJobs[0]
+        #expect(finished.job == "build" && finished.result == "Failed" && finished.details == details)
+        #expect(!finished.succeeded && finished.startedAt != nil)
+        task.cancel(); await task.value
+    }
 }
 
 extension RunnerPoolTests {

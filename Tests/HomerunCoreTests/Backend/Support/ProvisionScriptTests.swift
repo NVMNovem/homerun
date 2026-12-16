@@ -46,6 +46,10 @@ import Testing
 
     @Test func theEntrypointKeepsTheJITOutOfTheJob() {
         #expect(ProvisionScript.entrypoint.contains("unset JITCONFIG"))
+        // The hook is embedded whole and the runner is told about it.
+        #expect(ProvisionScript.entrypoint.contains(ProvisionScript.jobStartedHook))
+        #expect(ProvisionScript.entrypoint.contains("export ACTIONS_RUNNER_HOOK_JOB_STARTED="))
+        #expect(!ProvisionScript.jobStartedHook.contains("JITCONFIG"))
         #expect(ProvisionScript.usageSnippet(swift: "6.3") == #"- run: echo /opt/swift/6.3/usr/bin >> "$GITHUB_PATH""#)
     }
 }

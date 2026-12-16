@@ -32,6 +32,17 @@ struct Status: AsyncParsableCommand {
             let minutes = Int(now.timeIntervalSince(r.startedAt) / 60)
             let job = r.job.map { "  job \"\($0)\"" } ?? ""
             lines.append("  \(r.name)  \(r.state.rawValue)  \(r.environment)  \(r.target)  \(minutes) min\(job)")
+            if let d = r.details {
+                lines.append("    \(d.summary)")
+                if let url = d.runURL { lines.append("    \(url.absoluteString)") }
+            }
+        }
+        if !s.recentJobs.isEmpty {
+            lines.append("Recent jobs:")
+            for j in s.recentJobs.prefix(5) {
+                let what = j.details.map { "  \($0.summary)" } ?? ""
+                lines.append("  \(j.result)  \"\(j.job)\"\(what)")
+            }
         }
         return lines
     }

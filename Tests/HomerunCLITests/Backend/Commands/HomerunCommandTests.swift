@@ -175,14 +175,22 @@ import Testing
         await agent.setStatus(RunnerPoolStatus(
             serving: true,
             runners: [RunnerSnapshot(name: "homerun-a-1", environment: "default", target: "vdk/app", state: .busy,
-                                     memoryBytes: 8 * .gibibyte, startedAt: started, job: "build")],
+                                     memoryBytes: 8 * .gibibyte, startedAt: started, job: "build",
+                                     details: JobDetails(repository: "vdk/app", workflow: "CI", branch: "main",
+                                                         runURL: URL(string: "https://github.com/vdk/app/actions/runs/7")))],
             budgetBytes: 10 * .gibibyte, usedBytes: 8 * .gibibyte, problem: nil,
-            warnings: ["The GitHub token expires in 3 days."]))
+            warnings: ["The GitHub token expires in 3 days."],
+            recentJobs: [FinishedJob(runner: "homerun-a-0", environment: "default", job: "test",
+                                     details: JobDetails(repository: "vdk/lib", workflow: "Tests", branch: "dev", pullRequest: 4),
+                                     result: "Failed", finishedAt: started)]))
         try await run(["status"])
         #expect(output.lines.first == "Serving. 1 of 1 runner(s) busy.")
         #expect(output.text.contains("Memory: 8 GB of 10 GB"))
         #expect(output.text.contains("Warning: The GitHub token expires in 3 days."))
         #expect(output.text.contains("homerun-a-1  busy  default  vdk/app  5 min  job \"build\""))
+        #expect(output.text.contains("    vdk/app · CI · main"))
+        #expect(output.text.contains("    https://github.com/vdk/app/actions/runs/7"))
+        #expect(output.text.contains("  Failed  \"test\"  vdk/lib · Tests · PR #4 (dev)"))
     }
 
     @Test func statusJSONDecodes() async throws {
