@@ -145,18 +145,53 @@ public enum ProvisionScript {
         return s
     }
 
+    /// Runs inside the job (as the runner's job-started hook) and prints which repository,
+    /// workflow and branch it is, as one `homerun-job` line (``JobDetails``). It writes the line to
+    /// a file that the entrypoint copies to the console, because a hook's own output only reaches
+    /// the job log on GitHub. Never fails: a failing hook would fail the job.
+    public static let jobStartedHook = #"""
+        #!/bin/bash
+        # Homerun: tells the Mac which repository and workflow this job belongs to.
+        set +e
+        clean() { printf '%s' "$1" | tr '\t\r\n' '   '; }
+        branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+        pr=""
+        case "$GITHUB_REF" in refs/pull/*) pr="${GITHUB_REF#refs/pull/}"; pr="${pr%%/*}" ;; esac
+        run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/${GITHUB_RUN_ATTEMPT:-1}"
+        printf 'homerun-job\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(clean "$GITHUB_REPOSITORY")" \
+            "$(clean "$GITHUB_WORKFLOW")" "$(clean "$branch")" "$(clean "$pr")" "$(clean "${GITHUB_SHA:0:7}")" \
+            "$(clean "$GITHUB_EVENT_NAME")" "$(clean "$run")" > /tmp/homerun-job.tmp \
+            && mv /tmp/homerun-job.tmp /tmp/homerun-job
+        echo "Running on a Homerun Mac."
+        exit 0
+
+        """#
+
     /// Starts the one-job runner. JITCONFIG arrives in this process's environment only; it is
-    /// unset before the runner starts, so the job's own steps never see it.
-    public static let entrypoint = """
+    /// unset before the runner starts, so the job's own steps never see it. `homerun-vm` runs the
+    /// current version with `bash -c` (the copy in older images is not used), so a change here
+    /// needs no image rebuild. It installs ``jobStartedHook`` and copies the line the hook writes
+    /// to the console, where the agent reads it.
+    public static let entrypoint = #"""
         #!/bin/bash
         set -euo pipefail
         : "${JITCONFIG:?JITCONFIG is not set}"
         cfg="$JITCONFIG"
         unset JITCONFIG
         cd /home/runner/actions-runner
+        hook=/tmp/homerun-job-started.sh
+        cat > "$hook" <<'HOMERUN_HOOK'
+        \#(jobStartedHook)HOMERUN_HOOK
+        chmod 0755 "$hook"
+        export ACTIONS_RUNNER_HOOK_JOB_STARTED="$hook"
+        runner=$$
+        (
+            while [ ! -s /tmp/homerun-job ] && kill -0 "$runner" 2>/dev/null; do sleep 1; done
+            if [ -s /tmp/homerun-job ]; then cat /tmp/homerun-job; fi
+        ) &
         exec ./run.sh --jitconfig "$cfg"
 
-        """
+        """#
 
     /// The line a job adds to use a toolchain other than the default.
     public static func usageSnippet(swift version: String) -> String {

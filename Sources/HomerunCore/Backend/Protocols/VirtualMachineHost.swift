@@ -26,6 +26,8 @@ public enum MachineEvent: Sendable, Equatable {
     case listening
     /// The runner printed "Running job": GitHub handed it a job.
     case jobStarted(String)
+    /// The job-started hook in the VM printed which repository, workflow and branch it is.
+    case jobDetails(JobDetails)
     /// The runner printed that the job finished.
     case jobFinished(String)
 }

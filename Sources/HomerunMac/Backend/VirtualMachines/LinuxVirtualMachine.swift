@@ -54,7 +54,8 @@ public final class LinuxVirtualMachine: @unchecked Sendable {
             config.bootLog = BootLog.file(path: vmDir.appendingPathComponent("boot.log"))
             config.cpus = request.cpus
             config.memoryInBytes = request.memoryBytes
-            config.process.arguments = [request.entrypoint]
+            // The current entrypoint, not the image's copy: changes need no image rebuild.
+            config.process.arguments = ["/bin/bash", "-c", ProvisionScript.entrypoint]
             config.process.workingDirectory = request.workingDirectory
             config.process.user = .init(username: request.user)
             // The JIT config goes into the entrypoint's environment only; it unsets it before

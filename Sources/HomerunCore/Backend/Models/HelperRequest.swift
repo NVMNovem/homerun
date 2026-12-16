@@ -14,16 +14,15 @@ public struct HelperRequest: Sendable, Equatable, Codable {
     public var cpus: Int
     public var memoryBytes: UInt64
     public var rosetta: Bool
-    // The runner process inside the VM (matches the image's setup script).
+    // The runner process inside the VM (matches the image's setup script). It runs
+    // `ProvisionScript.entrypoint`.
     public var user: String
     public var workingDirectory: String
-    public var entrypoint: String
     public var path: String
 
     public init(name: String, rootfs: String, vmDirectory: String, kernel: String, initfs: String,
                 cpus: Int, memoryBytes: UInt64, rosetta: Bool = false, user: String = "runner",
                 workingDirectory: String = "/home/runner/actions-runner",
-                entrypoint: String = "/home/runner/entrypoint.sh",
                 path: String = "/opt/swift/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") {
         self.name = name
         self.rootfs = rootfs
@@ -35,7 +34,6 @@ public struct HelperRequest: Sendable, Equatable, Codable {
         self.rosetta = rosetta
         self.user = user
         self.workingDirectory = workingDirectory
-        self.entrypoint = entrypoint
         self.path = path
     }
 }

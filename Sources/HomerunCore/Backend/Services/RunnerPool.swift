@@ -31,6 +31,8 @@ public actor RunnerPool {
     private let onStatus: @Sendable (RunnerPoolStatus) -> Void
 
     private var live: [String: LiveRunner] = [:]
+    /// Finished jobs, newest first.
+    private var recentJobs: [FinishedJob] = []
     /// Queued job id → the runner started for it.
     private var dispatchedJobs: [Int: String] = [:]
     private var supervisors: [String: Task<Void, Never>] = [:]
@@ -53,6 +55,8 @@ public actor RunnerPool {
         var warm: Bool
         let startedAt: Date
         var job: String?
+        var details: JobDetails?
+        var jobStartedAt: Date?
     }
 
     /// - Parameters:
@@ -81,10 +85,11 @@ public actor RunnerPool {
             runners: live.values.sorted { $0.startedAt < $1.startedAt }.map {
                 RunnerSnapshot(name: $0.runner.name, environment: $0.environment.name,
                                target: $0.runner.target.description, state: $0.state,
-                               memoryBytes: $0.environment.memoryBytes, startedAt: $0.startedAt, job: $0.job)
+                               memoryBytes: $0.environment.memoryBytes, startedAt: $0.startedAt, job: $0.job,
+                               details: $0.details, jobStartedAt: $0.jobStartedAt)
             },
             budgetBytes: budget.budgetBytes, usedBytes: committedBytes, problem: problem,
-            warnings: warnings.keys.sorted().compactMap { warnings[$0] })
+            warnings: warnings.keys.sorted().compactMap { warnings[$0] }, recentJobs: recentJobs)
     }
 
     /// Takes new environment settings without a restart (a new image after a build, a new size,
@@ -349,10 +354,21 @@ public actor RunnerPool {
             live[name]?.state = .busy
             live[name]?.committed = true
             live[name]?.job = job.isEmpty ? nil : job
+            live[name]?.jobStartedAt = Date()
             log("\(name): running job \(job)")
             drainIdleThatNoLongerFit()
+        case let .jobDetails(details):
+            live[name]?.details = details
+            let job = live[name]?.job.map { "job \($0) of " } ?? ""
+            log("\(name): \(job)\(details.summary)\(details.runURL.map { " (\($0.absoluteString))" } ?? "")")
         case let .jobFinished(result):
-            log("\(name): job finished, \(result)")
+            guard let entry = live[name] else { break }
+            let job = entry.job ?? "job"
+            log("\(name): \(job)\(entry.details.map { " of \($0.summary)" } ?? "") finished, \(result)")
+            recentJobs.insert(FinishedJob(runner: name, environment: entry.environment.name, job: job,
+                                          details: entry.details, result: result,
+                                          startedAt: entry.jobStartedAt, finishedAt: Date()), at: 0)
+            recentJobs = Array(recentJobs.prefix(RunnerPoolStatus.recentJobLimit))
         }
         publish()
     }

@@ -84,6 +84,7 @@ final class FakeMachine: RunningMachine, @unchecked Sendable {
 
     func listen() { onEvent(.listening) }
     func runJob() { onEvent(.jobStarted("build")) }
+    func send(_ event: MachineEvent) { onEvent(event) }
 
     /// The job finished and the runner exited.
     func finish() {

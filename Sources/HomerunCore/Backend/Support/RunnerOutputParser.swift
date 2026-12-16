@@ -6,6 +6,7 @@ import Foundation
 ///     √ Connected to GitHub
 ///     2026-12-03 20:14:05Z: Listening for Jobs
 ///     2026-12-03 20:14:09Z: Running job: build
+///     homerun-job  vdk/app  CI  main    abc1234  push  https://github.com/vdk/app/actions/runs/1/attempts/1   (tab-separated, from the VM's job-started hook)
 ///     2026-12-03 20:14:21Z: Job build completed with result: Succeeded
 ///
 /// Busy detection from this output is immediate, unlike asking GitHub every few seconds.
@@ -29,6 +30,8 @@ public struct RunnerOutputParser: Sendable {
     }
 
     public static func event(in line: String) -> MachineEvent? {
+        // First: a workflow or branch name may contain any of the phrases below.
+        if let details = JobDetails.parse(line) { return .jobDetails(details) }
         if line.contains("Listening for Jobs") { return .listening }
         if let r = line.range(of: "Running job: ") {
             return .jobStarted(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces))

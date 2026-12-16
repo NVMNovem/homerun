@@ -21,9 +21,14 @@ public struct RunnerSnapshot: Sendable, Equatable, Codable {
     public var startedAt: Date
     /// The running job's name, as the runner prints it ("Running job: build"); nil until a job starts.
     public var job: String?
+    /// Repository, workflow and branch of the running job, a few seconds after it starts.
+    public var details: JobDetails?
+    /// When the job started; `startedAt` is when the VM started.
+    public var jobStartedAt: Date?
 
     public init(name: String, environment: String, target: String, state: RunnerState,
-                memoryBytes: UInt64, startedAt: Date, job: String? = nil) {
+                memoryBytes: UInt64, startedAt: Date, job: String? = nil, details: JobDetails? = nil,
+                jobStartedAt: Date? = nil) {
         self.name = name
         self.environment = environment
         self.target = target
@@ -31,6 +36,8 @@ public struct RunnerSnapshot: Sendable, Equatable, Codable {
         self.memoryBytes = memoryBytes
         self.startedAt = startedAt
         self.job = job
+        self.details = details
+        self.jobStartedAt = jobStartedAt
     }
 }
 
@@ -48,10 +55,14 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     public var builds: [ImageBuild]
     /// 0...1 while the Linux kernel downloads (the first run), else nil.
     public var kernelProgress: Double?
+    /// Jobs this Mac finished since it started serving, newest first (at most `recentJobLimit`).
+    public var recentJobs: [FinishedJob]
+
+    public static let recentJobLimit = 20
 
     public init(serving: Bool = false, runners: [RunnerSnapshot] = [], budgetBytes: UInt64 = 0,
                 usedBytes: UInt64 = 0, problem: String? = nil, warnings: [String] = [],
-                builds: [ImageBuild] = [], kernelProgress: Double? = nil) {
+                builds: [ImageBuild] = [], kernelProgress: Double? = nil, recentJobs: [FinishedJob] = []) {
         self.serving = serving
         self.runners = runners
         self.budgetBytes = budgetBytes
@@ -60,6 +71,25 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
         self.warnings = warnings
         self.builds = builds
         self.kernelProgress = kernelProgress
+        self.recentJobs = recentJobs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case serving, runners, budgetBytes, usedBytes, problem, warnings, builds, kernelProgress, recentJobs
+    }
+
+    /// Lenient about fields an older agent does not send yet, so the app can still show it.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        serving = try c.decode(Bool.self, forKey: .serving)
+        runners = try c.decode([RunnerSnapshot].self, forKey: .runners)
+        budgetBytes = try c.decode(UInt64.self, forKey: .budgetBytes)
+        usedBytes = try c.decode(UInt64.self, forKey: .usedBytes)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        builds = try c.decodeIfPresent([ImageBuild].self, forKey: .builds) ?? []
+        kernelProgress = try c.decodeIfPresent(Double.self, forKey: .kernelProgress)
+        recentJobs = try c.decodeIfPresent([FinishedJob].self, forKey: .recentJobs) ?? []
     }
 
     /// The build of `environment` that is queued or running, if any.

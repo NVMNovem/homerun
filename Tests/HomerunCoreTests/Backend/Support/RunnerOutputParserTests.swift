@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import HomerunCore
 
@@ -10,6 +11,14 @@ import Testing
             events += parser.feed(chunk)
         }
         #expect(events == [.listening, .jobStarted("build"), .jobFinished("Succeeded")])
+    }
+
+    @Test func readsTheJobStartedHooksLine() {
+        var parser = RunnerOutputParser()
+        let line = "homerun-job\tFunico-NV/app\tCI: Running job: tests\tmain\t\tabc1234\tpush\thttps://github.com/Funico-NV/app/actions/runs/9/attempts/1\n"
+        #expect(parser.feed(line) == [.jobDetails(JobDetails(
+            repository: "Funico-NV/app", workflow: "CI: Running job: tests", branch: "main", commit: "abc1234",
+            event: "push", runURL: URL(string: "https://github.com/Funico-NV/app/actions/runs/9/attempts/1")))])
     }
 
     @Test func ignoresUnrelatedLines() {
