@@ -22,7 +22,15 @@ the source tree as `<Module>Tests`.
   `container:` and `services:` stay unsupported. (homerun-service's Dockerfile only hosts the
   service and is a separate matter.)
 - **No `Manager` suffix** on core types. No crash upload.
-- Containerization is pinned exactly (its API is only stable within a minor version).## Branches and pull requests
+- Containerization is pinned exactly (its API is only stable within a minor version).
+- **Web pages are built with [swift-web-ui](https://github.com/NVMNovem/swift-web-ui).** Any
+  website or web page for Homerun (landing, docs or setup pages, including those served by
+  homerun-service at homerun.novem.international) is written as SwiftWebUI `View`s, rendered with
+  `SwiftWebUIStatic` (or `SwiftWebUIRuntime` for pages that run in the browser). No hand-written
+  HTML, other templating, or JavaScript/CSS frameworks; if SwiftWebUI lacks something, add it to
+  swift-web-ui rather than working around it. The Mac app's UI stays SwiftUI.
+
+## Branches and pull requests
 
 ### Branch naming
 Name every branch you create `<type>/<short-description>`, in lowercase kebab-case, max ~50 characters.
