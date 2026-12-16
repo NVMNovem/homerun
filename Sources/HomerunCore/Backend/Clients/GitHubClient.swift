@@ -133,10 +133,10 @@ public struct GitHubClient: RunnerRegistry {
     /// The repositories of `owner` the token can see (its first 100).
     public func repositories(owner: String) async throws -> [RepositoryChoice] {
         try HomerunServiceClient.checkLogin(owner)
-        struct Repo: Decodable { let full_name: String; let `private`: Bool }
+        struct Repo: Decodable { let full_name: String; let `private`: Bool; let default_branch: String? }
         let repos: [Repo] = try await call("GET", "/user/repos?per_page=100&sort=full_name", expect: [200])
         return repos.filter { $0.full_name.lowercased().hasPrefix(owner.lowercased() + "/") }
-            .map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private) }
+            .map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private, defaultBranch: $0.default_branch) }
     }
 
     // MARK: Queued jobs

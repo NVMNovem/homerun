@@ -16,9 +16,12 @@ public struct AccountChoice: Sendable, Equatable, Codable, Hashable {
 public struct RepositoryChoice: Sendable, Equatable, Codable, Hashable {
     public var fullName: String
     public var isPrivate: Bool
+    /// Nil when the source does not say.
+    public var defaultBranch: String?
 
-    public init(fullName: String, isPrivate: Bool) {
+    public init(fullName: String, isPrivate: Bool, defaultBranch: String? = nil) {
         self.fullName = fullName
         self.isPrivate = isPrivate
+        self.defaultBranch = defaultBranch
     }
 }

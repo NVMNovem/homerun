@@ -105,9 +105,12 @@ public struct HomerunServiceClient: RunnerRegistry {
 
     public func repositories(owner: String) async throws -> [RepositoryChoice] {
         try Self.checkLogin(owner)
-        struct Reply: Decodable { struct Repo: Decodable { let full_name: String; let `private`: Bool }; let repositories: [Repo] }
+        struct Reply: Decodable {
+            struct Repo: Decodable { let full_name: String; let `private`: Bool; let default_branch: String? }
+            let repositories: [Repo]
+        }
         let reply: Reply = try await call("GET", "/v1/accounts/\(owner)/repositories", expect: [200])
-        return reply.repositories.map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private) }
+        return reply.repositories.map { RepositoryChoice(fullName: $0.full_name, isPrivate: $0.private, defaultBranch: $0.default_branch) }
     }
 
     /// A login goes into a path: letters, digits and dashes only.
