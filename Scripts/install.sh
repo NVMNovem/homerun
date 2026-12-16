@@ -34,6 +34,14 @@ curl -fL --retry 3 --progress-bar -o "$tmp/Homerun.zip" "$url" \
     || fail "could not download $url."
 
 mkdir -p "$APP_DIR" "$BIN_DIR"
+# A running Homerun window keeps running the old version after its files are replaced, and
+# `open` below would only bring that old process forward. Quit it first (the agent keeps serving).
+if pgrep -x HomerunApp >/dev/null 2>&1; then
+    echo "Quitting the open Homerun app…"
+    osascript -e 'tell application id "com.novem.homerun" to quit' >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x HomerunApp >/dev/null 2>&1 || break; sleep 0.5; done
+    pkill -x HomerunApp 2>/dev/null || true
+fi
 rm -rf "$APP_DIR/Homerun.app"
 ditto -x -k "$tmp/Homerun.zip" "$APP_DIR"
 xattr -dr com.apple.quarantine "$APP_DIR/Homerun.app" 2>/dev/null || true
