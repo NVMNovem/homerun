@@ -20,10 +20,14 @@ public struct ProvisionRequest: Sendable, Equatable, Codable {
     public var memoryBytes: UInt64
     /// Size of the sparse ext4 file; jobs get this much disk.
     public var fileSystemBytes: UInt64
+    /// x64: the base image is unpacked for linux/amd64 and the VM runs it through Rosetta (M3.5).
+    public var arch: RunnerArch
 
     public init(name: String, baseImage: String, shareDirectory: String, script: String, output: String,
                 vmDirectory: String, kernel: String, initfs: String, store: String, cpus: Int = 4,
-                memoryBytes: UInt64 = 4 * .gibibyte, fileSystemBytes: UInt64 = 64 * .gibibyte) {
+                memoryBytes: UInt64 = 4 * .gibibyte, fileSystemBytes: UInt64 = 64 * .gibibyte,
+                arch: RunnerArch = .arm64) {
+        self.arch = arch
         self.name = name
         self.baseImage = baseImage
         self.shareDirectory = shareDirectory

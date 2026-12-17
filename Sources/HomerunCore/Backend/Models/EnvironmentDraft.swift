@@ -14,6 +14,8 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
     public var cpus: Int
     public var memoryGB: Int
     public var isDefault: Bool
+    /// x64 (amd64) runs through Rosetta (M3.5). Chosen when the environment is added; fixed after.
+    public var arch: RunnerArch
     /// Editing an existing environment (its name is fixed).
     public var isNew: Bool
 
@@ -28,6 +30,7 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         cpus = size.cpus
         memoryGB = Int(size.memoryBytes / .gibibyte)
         isDefault = false
+        arch = .arm64
         isNew = true
     }
 
@@ -41,6 +44,7 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         cpus = environment.cpus
         memoryGB = Int(environment.memoryBytes / .gibibyte)
         isDefault = environment.isDefault
+        arch = environment.arch
         isNew = false
     }
 
@@ -61,6 +65,12 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
             }
             if existing.contains(where: { $0.name.lowercased() == name.lowercased() }) { return "There is already an environment called \(name)." }
         }
+        if !isNew, let current = existing.first(where: { $0.name == name }), current.arch != arch {
+            return "An environment's architecture cannot change. Add a new environment for \(arch.label)."
+        }
+        if arch == .x64 && isDefault {
+            return "The default environment runs natively (ARM64). Add an X64 environment as an extra one."
+        }
         if let problem = recipe.problem { return problem }
         if cpus < 1 { return "A VM needs at least one CPU." }
         if memoryGB < 2 { return "A VM needs at least 2 GB." }
@@ -73,12 +83,19 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
     /// The environment to save. Keeps the image and build record of `existing`, so the old image
     /// serves until the new one is built.
     public func environment(existing: RunnerEnvironment?) -> RunnerEnvironment {
-        var environment = existing ?? RunnerEnvironment(name: name, rootfs: "", isDefault: isDefault)
+        var environment = existing ?? RunnerEnvironment(name: name, arch: arch, rootfs: "", isDefault: isDefault)
         environment.recipe = recipe
         environment.cpus = cpus
         environment.memoryBytes = UInt64(memoryGB) * .gibibyte
         return environment
     }
+
+    /// What an X64 environment costs, shown next to the choice and on the environment.
+    public static let x64Limits = """
+        Runs Intel (amd64) Linux binaries through Rosetta: builds are about 3 to 4 times slower than \
+        ARM64, and Rosetta must be installed on this Mac (macOS offers it the first time). Jobs pick it \
+        with `X64` or its own label.
+        """
 
     /// `configuration` with this environment added or replaced.
     public func apply(to configuration: PoolConfiguration) -> PoolConfiguration {

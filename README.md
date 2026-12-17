@@ -31,6 +31,10 @@ Requires an Apple silicon Mac on macOS 26.
   at once. A 16 GB Mac runs one 8 GB job at a time.
 - **Public repositories are refused** by default, and a runner group that allows them stops serving.
 
+- **X64 (amd64) environments** are opt-in: add one in Environments with architecture X64. Its
+  image holds the x64 runner and x86-64 toolchains, and its VMs run them through Rosetta, about 3 to
+  4 times slower. Its runners carry `X64` instead of `ARM64`; it is never the default.
+
 Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:
 
 ```yaml

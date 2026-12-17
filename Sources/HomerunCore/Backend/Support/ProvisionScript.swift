@@ -26,22 +26,28 @@ public enum ProvisionScript {
     public static let entrypointName = "entrypoint.sh"
     public static let customScriptName = "custom.sh"
 
-    public static func swiftTarball(_ version: String) -> String {
-        "swift-\(version)-RELEASE-ubuntu24.04-aarch64.tar.gz"
+    /// swift.org names the x86-64 build without an architecture.
+    public static func swiftTarball(_ version: String, arch: RunnerArch = .arm64) -> String {
+        arch == .arm64 ? "swift-\(version)-RELEASE-ubuntu24.04-aarch64.tar.gz" : "swift-\(version)-RELEASE-ubuntu24.04.tar.gz"
     }
 
-    public static func runnerTarball(_ version: String) -> String {
-        "actions-runner-linux-arm64-\(version).tar.gz"
+    public static func runnerTarball(_ version: String, arch: RunnerArch = .arm64) -> String {
+        "actions-runner-linux-\(arch == .arm64 ? "arm64" : "x64")-\(version).tar.gz"
     }
 
-    public static func downloads(for recipe: EnvironmentRecipe, runnerVersion: String) -> [ProvisionDownload] {
+    /// The files a build needs. An x64 environment (M3.5) gets the x64 runner and the x86-64
+    /// toolchains; its VM runs them through Rosetta.
+    public static func downloads(for recipe: EnvironmentRecipe, runnerVersion: String,
+                                 arch: RunnerArch = .arm64) -> [ProvisionDownload] {
+        let runner = runnerTarball(runnerVersion, arch: arch)
         var list = [ProvisionDownload(
-            fileName: runnerTarball(runnerVersion),
-            url: URL(string: "https://github.com/actions/runner/releases/download/v\(runnerVersion)/\(runnerTarball(runnerVersion))")!,
-            title: "GitHub runner \(runnerVersion)")]
+            fileName: runner,
+            url: URL(string: "https://github.com/actions/runner/releases/download/v\(runnerVersion)/\(runner)")!,
+            title: "GitHub runner \(runnerVersion)\(arch == .x64 ? " (x64)" : "")")]
         for version in recipe.swiftVersions {
-            let file = swiftTarball(version)
-            let base = "https://download.swift.org/swift-\(version)-release/ubuntu2404-aarch64/swift-\(version)-RELEASE/\(file)"
+            let file = swiftTarball(version, arch: arch)
+            let platform = arch == .arm64 ? "ubuntu2404-aarch64" : "ubuntu2404"
+            let base = "https://download.swift.org/swift-\(version)-release/\(platform)/swift-\(version)-RELEASE/\(file)"
             list.append(ProvisionDownload(fileName: file, url: URL(string: base)!, title: "Swift \(version)"))
             list.append(ProvisionDownload(fileName: file + ".sig", url: URL(string: base + ".sig")!, title: "Swift \(version) signature"))
         }
@@ -73,7 +79,7 @@ public enum ProvisionScript {
     ]
 
     /// The setup script. `recipe` must have no ``EnvironmentRecipe/problem``.
-    public static func render(_ recipe: EnvironmentRecipe, runnerVersion: String) -> String {
+    public static func render(_ recipe: EnvironmentRecipe, runnerVersion: String, arch: RunnerArch = .arm64) -> String {
         let packages = (basePackages + recipe.aptPackages.filter { !basePackages.contains($0) }).joined(separator: " ")
         var s = """
             #!/bin/bash
@@ -93,7 +99,7 @@ public enum ProvisionScript {
             echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
             chmod 0440 /etc/sudoers.d/runner
             mkdir -p /home/runner/actions-runner
-            tar xzf "$P/\(runnerTarball(runnerVersion))" -C /home/runner/actions-runner
+            tar xzf "$P/\(runnerTarball(runnerVersion, arch: arch))" -C /home/runner/actions-runner
             (cd /home/runner/actions-runner && ./bin/installdependencies.sh)
             install -m 0755 "$P/\(entrypointName)" /home/runner/entrypoint.sh
             chown -R runner:runner /home/runner
@@ -106,7 +112,7 @@ public enum ProvisionScript {
 
                 """
             for version in recipe.swiftVersions {
-                let file = swiftTarball(version)
+                let file = swiftTarball(version, arch: arch)
                 s += """
                     step Swift \(version)
                     status=$(gpg --batch --status-fd 1 --verify "$P/\(file).sig" "$P/\(file)")

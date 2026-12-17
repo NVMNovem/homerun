@@ -103,6 +103,17 @@ import Testing
         #expect(log.contains("== 10:00:00 Swift 6.2.4"))
     }
 
+    @Test func anX64BuildUsesTheX64DownloadsAndAsksForRosetta() async throws {
+        let backend = Backend(), calls = Calls()
+        let builder = makeBuilder(backend, calls)
+        await builder.build(RunnerEnvironment(name: "amd64", arch: .x64, rootfs: "", isDefault: false, recipe: recipe))
+        await builder.waitUntilIdle()
+        #expect(try #require(await builder.status.first).phase == .succeeded)
+        #expect(backend.requests.first?.arch == .x64)
+        #expect(backend.sharedFiles.contains("swift-6.2.4-RELEASE-ubuntu24.04.tar.gz"))
+        #expect(backend.sharedFiles.contains("actions-runner-linux-x64-2.340.0.tar.gz"))
+    }
+
     @Test func aFailedBuildNamesTheStepAndKeepsTheOldImage() async throws {
         let backend = Backend(), calls = Calls()
         backend.exitCode = 1

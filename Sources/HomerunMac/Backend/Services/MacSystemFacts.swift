@@ -22,7 +22,8 @@ public enum MacSystemFacts {
             environments: [:],
             agentReachable: false,
             credential: .none,
-            onBattery: onBattery)
+            onBattery: onBattery,
+            rosettaInstalled: fm.fileExists(atPath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime"))
     }
 
     public static var performanceCores: Int { sysctlInt("hw.perflevel0.physicalcpu") ?? ProcessInfo.processInfo.activeProcessorCount }

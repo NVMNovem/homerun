@@ -23,6 +23,10 @@ public struct SystemFacts: Sendable, Equatable, Codable {
     public var agentBuild: String?
     /// The Homerun.app launchd runs the agent from; nil from an agent older than 0.0.3.
     public var agentBundle: String?
+    /// Rosetta is installed on the Mac; nil when not looked at (an older agent).
+    public var rosettaInstalled: Bool?
+    /// Some environment is X64 and so needs Rosetta (M3.5).
+    public var needsRosetta: Bool?
 
     public enum Credential: String, Sendable, Codable { case none, token, service }
 
@@ -31,7 +35,10 @@ public struct SystemFacts: Sendable, Equatable, Codable {
                 helperPresent: Bool = true, environments: [String: Bool] = ["default": true],
                 configurationProblem: String? = nil, agentReachable: Bool = true, credential: Credential = .token,
                 tokenExpiresAt: Date? = nil, serviceAccount: ServiceAccount? = nil, onBattery: Bool = false,
-                agentBuild: String? = nil, agentBundle: String? = nil) {
+                agentBuild: String? = nil, agentBundle: String? = nil, rosettaInstalled: Bool? = nil,
+                needsRosetta: Bool? = nil) {
+        self.rosettaInstalled = rosettaInstalled
+        self.needsRosetta = needsRosetta
         self.macOSMajorVersion = macOSMajorVersion
         self.isAppleSilicon = isAppleSilicon
         self.memoryBytes = memoryBytes
@@ -116,6 +123,10 @@ public enum Doctor {
             "homerund is not running. Run `homerun start`, or `homerun setup` if it was never registered.")
         if f.agentReachable, let client, let mismatch = client.mismatch(f) {
             checks.append(DoctorCheck("Agent version", .failure, mismatch))
+        }
+        if f.needsRosetta == true {
+            add("Rosetta", f.rosettaInstalled != false, "installed, for X64 environments",
+                "An X64 environment needs Rosetta. Install it: softwareupdate --install-rosetta")
         }
         add("Power", !f.onBattery, "on AC power", "On battery: Homerun does not take new jobs.", warnOnly: true)
         return checks
