@@ -26,6 +26,7 @@ struct Status: AsyncParsableCommand {
     static func render(_ s: RunnerPoolStatus, now: Date = Date()) -> [String] {
         var lines = [s.serving ? "Serving. \(s.busyCount) of \(s.runners.count) runner(s) busy." : "Not serving."]
         lines.append("Memory: \(describe(s.usedBytes)) of \(describe(s.budgetBytes)) committed to jobs.")
+        if let paused = s.paused { lines.append("Paused: \(paused) Running jobs finish.") }
         if let problem = s.problem { lines.append("Problem: \(problem)") }
         for w in s.warnings { lines.append("Warning: \(w)") }
         for r in s.runners {

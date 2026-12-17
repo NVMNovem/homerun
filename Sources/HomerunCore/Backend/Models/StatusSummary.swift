@@ -56,7 +56,11 @@ public struct StatusSummary: Sendable, Equatable {
         let busy = status.busyCount
         if busy > 0 {
             return StatusSummary(tone: .working, title: busy == 1 ? "Running 1 job" : "Running \(busy) jobs",
-                                 detail: memory, symbolName: "play.circle.fill")
+                                 detail: status.paused.map { "\(memory). No new jobs: \($0)" } ?? memory,
+                                 symbolName: "play.circle.fill")
+        }
+        if let paused = status.paused {
+            return StatusSummary(tone: .off, title: "Paused", detail: paused, symbolName: "pause.circle")
         }
         if let build = status.builds.first(where: { !$0.phase.isFinished }) {
             return StatusSummary(tone: .working, title: "Building the \(build.environment) image",

@@ -19,8 +19,16 @@ final class MemoryCredentials: CredentialStore, @unchecked Sendable {
 
     var accountFile: ServiceAccountFile { ServiceAccountFile(url: dir.appendingPathComponent("service.json")) }
 
+    final class AwakeLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _calls: [Bool] = []
+        func add(_ on: Bool) { lock.withLock { _calls.append(on) } }
+        var calls: [Bool] { lock.withLock { _calls } }
+    }
+
     func agent(credentials: MemoryCredentials = MemoryCredentials(token: "github_pat_x"),
-               transport: RecordingTransport = RecordingTransport { _ in json(500, "") }) -> HomerunAgent {
+               transport: RecordingTransport = RecordingTransport { _ in json(500, "") },
+               awake: AwakeLog? = nil) -> HomerunAgent {
         let registry = registry
         return HomerunAgent(.init(
             configurationFile: ConfigurationFile(url: dir.appendingPathComponent("config.json")),
@@ -28,7 +36,30 @@ final class MemoryCredentials: CredentialStore, @unchecked Sendable {
             makeRegistry: { _, _, _ in registry }, facts: { SystemFacts() },
             readLog: { runner, n in "\(runner ?? "agent"):\(n)" },
             serviceAccountFile: accountFile, transport: transport,
-            sleep: { _ in try await Task.sleep(for: .milliseconds(5)) }))
+            sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
+            keepAwake: { awake?.add($0) }))
+    }
+
+    @Test func powerPausesTheRunningPoolAndKeepsTheMacAwakeOnlyWhileServingOnAC() async throws {
+        let awake = AwakeLog()
+        let a = agent(awake: awake)
+        try await a.setConfiguration(configuration)
+        await a.powerChanged(PowerState(onBattery: true))       // before serving: remembered
+        try await a.start()
+        #expect(try await a.status().paused?.contains("battery") == true)
+        #expect(awake.calls.isEmpty)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await host.machines.isEmpty)
+        await a.powerChanged(PowerState(onBattery: false))
+        #expect(try await a.status().paused == nil)
+        #expect(awake.calls == [true])
+        #expect(await eventually { await host.machines.count == 1 })
+        await a.powerChanged(PowerState(thermal: .serious))
+        #expect(awake.calls == [true, false])
+        #expect(await eventually { await host.machines.allSatisfy { $0.stops >= 1 } })
+        await a.powerChanged(PowerState())
+        try await a.stop(drain: false)
+        #expect(await eventually { awake.calls == [true, false, true, false] })
     }
 
     var configuration: PoolConfiguration {
