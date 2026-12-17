@@ -167,6 +167,19 @@ public enum ProvisionScript {
 
         """#
 
+    /// Installed as `/usr/local/bin/docker` in every job VM, ahead of anything a custom step put
+    /// on PATH. Homerun runs jobs in VMs without Docker, so a job with `container:` or
+    /// `services:` (or a Docker action) fails right away, at "Initialize containers", with this
+    /// message instead of a bare "docker: not found" (M3.4).
+    public static let dockerShim = #"""
+        #!/bin/sh
+        msg="Homerun runs every job in its own Linux VM without Docker, so jobs with container: or services: and Docker actions do not run here. Install what the job needs in a Homerun environment (packages or your script, under Environments) and use plain run: steps, or run this job on a GitHub-hosted runner."
+        echo "::error title=Docker is not available on Homerun::$msg"
+        echo "Homerun: $msg" >&2
+        exit 1
+
+        """#
+
     /// The runner's work folder (`_work` next to actions/runner), where the build cache is mounted.
     public static let workFolder = "/home/runner/actions-runner/_work"
 
@@ -239,6 +252,9 @@ public enum ProvisionScript {
         unset HOMERUN_CACHE_NONCE HOMERUN_CACHE_UPDATES
         case "$updates" in all|default-branch) ;; *) updates=none ;; esac
         cd /home/runner/actions-runner
+        sudo tee /usr/local/bin/docker >/dev/null <<'HOMERUN_DOCKER'
+        \#(dockerShim)HOMERUN_DOCKER
+        sudo chmod 0755 /usr/local/bin/docker
         hook=/tmp/homerun-job-started.sh
         cat > "$hook" <<'HOMERUN_HOOK'
         \#(jobStartedHook)HOMERUN_HOOK
