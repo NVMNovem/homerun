@@ -16,6 +16,9 @@ public struct PoolConfiguration: Sendable, Equatable, Codable {
     public var publicRepositoryOverrides: [String]
     /// The `vars.X || 'ubuntu-24.04'` routing variable. Nil: not turned on.
     public var fallbackVariable: FallbackVariable?
+    /// The `HOMERUN_HEARTBEAT` variable written every minute while serving, read by the
+    /// `NVMNovem/homerun-route` action. Nil: not written.
+    public var heartbeatVariable: HeartbeatVariable?
     /// Where the build caches live: a folder the person chose, such as one on an external APFS
     /// volume. Homerun keeps them in a `Homerun Cache` folder inside it. Nil: in Application Support.
     public var cacheDirectory: String?
@@ -23,7 +26,7 @@ public struct PoolConfiguration: Sendable, Equatable, Codable {
     public init(scope: RunnerScope, environments: [RunnerEnvironment], extraLabels: [String] = [],
                 idleRecycleSeconds: Int = 6 * 3600, pollSeconds: Int = 20,
                 publicRepositoryOverrides: [String] = [], fallbackVariable: FallbackVariable? = nil,
-                cacheDirectory: String? = nil) {
+                heartbeatVariable: HeartbeatVariable? = nil, cacheDirectory: String? = nil) {
         self.scope = scope
         self.environments = environments
         self.extraLabels = extraLabels
@@ -31,6 +34,7 @@ public struct PoolConfiguration: Sendable, Equatable, Codable {
         self.pollSeconds = pollSeconds
         self.publicRepositoryOverrides = publicRepositoryOverrides
         self.fallbackVariable = fallbackVariable
+        self.heartbeatVariable = heartbeatVariable
         self.cacheDirectory = cacheDirectory
     }
 

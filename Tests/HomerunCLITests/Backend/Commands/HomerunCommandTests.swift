@@ -150,7 +150,20 @@ import Testing
         let stored = try #require(await agent.stored)
         #expect(stored.scope == .organization(name: "NVMNovem", runnerGroupID: 3))
         #expect(stored.fallbackVariable == FallbackVariable())
+        #expect(stored.heartbeatVariable == nil)
         #expect(await agent.started == 1)
+    }
+
+    @Test func setupWithHeartbeatTurnsItOnAndRouteShowsTheAction() async throws {
+        await agent.setFacts(SystemFacts(memoryBytes: 32 * .gibibyte, credential: .token))
+        try await run(["setup", "--repo", "vdk/app", "--image", "/img/default.ext4", "--heartbeat"])
+        #expect(try #require(await agent.stored).heartbeatVariable == HeartbeatVariable())
+        try await run(["route", "--os", "macos"])
+        #expect(output.text.contains("uses: NVMNovem/homerun-route@1"))
+        #expect(output.text.contains("heartbeat: ${{ vars.HOMERUN_HEARTBEAT }}"))
+        #expect(output.text.contains("os: macos"))
+        #expect(output.text.contains("--routing-variable"))
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["route", "--os", "windows"]) }
     }
 
     @Test func setupRefusesAMissingImageOrAVMThatDoesNotFit() async {
