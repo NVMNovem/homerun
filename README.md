@@ -35,6 +35,12 @@ Requires an Apple silicon Mac on macOS 26.
   takes jobs again on its own when that passes.
 - **Public repositories are refused** by default, and a runner group that allows them stops serving.
 
+- **No Docker in jobs.** `container:`, `services:` and Docker actions fail at once with a message
+  that says why (the VM's `docker` is a stub). Put the tools a job needs in an environment's packages
+  or script instead, and start a database from a step (`sudo service postgresql start`).
+  `homerun check-workflow .github/workflows/*.yml` finds such jobs before you push. Container
+  runtimes (`docker.io`, `podman`, …) are refused as packages.
+
 Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:
 
 ```yaml

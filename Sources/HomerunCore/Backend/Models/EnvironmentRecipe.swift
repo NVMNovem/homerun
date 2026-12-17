@@ -50,11 +50,21 @@ public struct EnvironmentRecipe: Sendable, Equatable, Hashable, Codable {
         if let bad = aptPackages.first(where: { !Self.isPackageName($0) }) {
             return "\(bad) is not an Ubuntu package name."
         }
+        if let runtime = aptPackages.first(where: Self.containerRuntimes.contains) {
+            return "\(runtime) is a container runtime. Homerun runs jobs in VMs and never in Docker or another container runtime; install the tools the job needs instead."
+        }
         if let runnerVersion, SwiftVersion(string: runnerVersion) == nil {
             return "\(runnerVersion) is not a runner version (like 2.338.2)."
         }
         return nil
     }
+
+    /// Packages that would bring a container runtime into the job VM (M3.4).
+    public static let containerRuntimes: Set<String> = [
+        "docker.io", "docker-ce", "docker-ce-cli", "docker-compose", "docker-compose-plugin", "docker-compose-v2",
+        "docker-buildx", "containerd", "containerd.io", "podman", "podman-docker", "buildah", "runc", "crun",
+        "lxc", "lxd", "nerdctl",
+    ]
 
     /// Ubuntu package names: lowercase letters, digits, `+ - .`, starting with a letter or digit.
     /// Anything else could change the meaning of the generated script.

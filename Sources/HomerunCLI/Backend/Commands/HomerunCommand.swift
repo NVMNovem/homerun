@@ -9,7 +9,7 @@ public struct HomerunCommand: AsyncParsableCommand {
         commandName: "homerun",
         abstract: "Self-hosted GitHub Actions runners on this Mac, one fresh VM per job.",
         version: BuildInfo.current.description,
-        subcommands: [Setup.self, SignIn.self, SignOut.self, Token.self, Status.self, Start.self, Stop.self, Doctor.self, Logs.self, Agent.self, Route.self,
+        subcommands: [Setup.self, SignIn.self, SignOut.self, Token.self, Status.self, Start.self, Stop.self, Doctor.self, Logs.self, Agent.self, Route.self, CheckWorkflow.self,
                       Environments.self])
 
     public init() {}

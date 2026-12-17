@@ -154,6 +154,18 @@ import Testing
         #expect(await agent.started == 1)
     }
 
+    @Test func checkWorkflowFailsOnAServicesJobForHomerun() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wf-\(UUID()).yml")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "jobs:\n  test:\n    runs-on: [self-hosted, homerun]\n    services:\n      db:\n        image: postgres\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        await #expect(throws: ExitCode.failure) { try await run(["check-workflow", file.path]) }
+        #expect(output.text.contains("test runs on Homerun but uses services:"))
+        try "jobs:\n  test:\n    runs-on: [self-hosted, homerun]\n".write(to: file, atomically: true, encoding: .utf8)
+        try await run(["check-workflow", file.path])
+        #expect(output.text.contains("No job that runs on Homerun needs Docker."))
+    }
+
     @Test func setupWithHeartbeatTurnsItOnAndRouteShowsTheAction() async throws {
         await agent.setFacts(SystemFacts(memoryBytes: 32 * .gibibyte, credential: .token))
         try await run(["setup", "--repo", "vdk/app", "--image", "/img/default.ext4", "--heartbeat"])
