@@ -41,7 +41,8 @@ import Testing
         #expect(configured.built?.runnerVersion == "2.340.0")
         #expect(await eventually { await host.machines.count == 1 })
         #expect(await host.startedEnvironments[0].rootfs == configured.rootfs)
-        #expect(try await a.status().builds.first?.phase == .succeeded)
+        // The pool gets the image inside the builder's finish hook, before the build is marked succeeded.
+        #expect(await eventually { (try? await a.status().builds.first?.phase) == .succeeded })
         try await a.stop(drain: false)
     }
 
