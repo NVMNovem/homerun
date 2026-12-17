@@ -155,5 +155,26 @@ extension ProcessTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(await eventually { FileManager.default.fileExists(atPath: dir.appendingPathComponent("stopped").path) })
     }
+
+
+    @Test func theRequestCarriesTheCacheInTheChosenFolder() async throws {
+        var host = try makeHost(script: """
+            read -r request; read -r jit
+            echo "$request" > "\(dir.path)/request.json"
+            exit 0
+            """)
+        let chosen = dir.appendingPathComponent("volume").path
+        host.caches = CacheStore(defaultDirectory: dir.appendingPathComponent("caches"))
+        host.cacheDirectory = { chosen }
+        var environment = env
+        environment.cache = CacheSettings(limitBytes: 20 * gib, updates: .defaultBranchPushes)
+        let machine = try await host.start(name: "vm-7", environment: environment, jitConfig: Redacted("j"), onEvent: { _ in })
+        #expect(await machine.waitUntilExit() == 0)
+        let data = try Data(contentsOf: dir.appendingPathComponent("request.json"))
+        let cache = try #require(try JSONDecoder().decode(HelperRequest.self, from: data).cache)
+        #expect(cache == CacheRequest(disk: chosen + "/Homerun Cache/default.ext4",
+                                      clone: chosen + "/Homerun Cache/clones/vm-7.ext4",
+                                      limitBytes: 20 * gib, updates: .defaultBranchPushes, createDirectory: false))
+    }
 }
 }

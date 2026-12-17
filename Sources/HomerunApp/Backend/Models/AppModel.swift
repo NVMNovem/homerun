@@ -291,6 +291,40 @@ final class AppModel {
         perform { [self] in try await connection.cancelImageBuild(environment: environment) }
     }
 
+    // MARK: Build cache
+
+    /// Changes one environment's cache settings. Applies to the next job; running jobs keep theirs.
+    func setCache(_ environment: String, _ settings: CacheSettings) {
+        perform { [self] in
+            guard var configuration = try await connection.configuration(),
+                  let index = configuration.environments.firstIndex(where: { $0.name == environment }) else { return }
+            configuration.environments[index].cache = settings
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
+    func clearCache(_ environment: String) {
+        perform { [self] in try await connection.clearCache(environment: environment) }
+    }
+
+    /// Bytes the environment's cache takes on disk; nil when it has none yet.
+    func cacheBytes(_ environment: String) -> UInt64? { status?.caches[environment] }
+
+    /// Moves the caches to `folder` (nil: Application Support). The old caches are deleted.
+    func setCacheDirectory(_ folder: URL?) {
+        perform { [self] in
+            if let folder {
+                let type = try? folder.resourceValues(forKeys: [.volumeTypeNameKey]).volumeTypeName
+                guard type?.lowercased() == "apfs" else {
+                    throw AppError("\(folder.path) is not on an APFS volume. The cache needs APFS clones; format the volume as APFS or choose another folder.")
+                }
+            }
+            guard var configuration = try await connection.configuration() else { throw AppError("Choose what to serve first.") }
+            configuration.cacheDirectory = folder?.path
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
     func build(_ environment: String) -> ImageBuild? {
         status?.builds.first { $0.environment == environment }
     }

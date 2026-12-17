@@ -97,6 +97,10 @@ private struct EnvironmentSection: View {
                 }
             }
 
+            if environment.os == .linux {
+                CacheRows(environment: environment)
+            }
+
             if let build = model.build(environment.name) {
                 BuildProgressView(build: build, showingLog: $showingLog)
             } else if environment.recipe != nil && environment.needsBuild {
@@ -137,6 +141,64 @@ private struct EnvironmentSection: View {
 
     private var running: Int {
         model.status?.runners.filter { $0.environment == environment.name && $0.state == .busy }.count ?? 0
+    }
+}
+
+/// The environment's build cache: on or off, its size, the limit, which jobs update it, and a
+/// button to clear it.
+private struct CacheRows: View {
+    @Environment(AppModel.self) private var model
+    let environment: RunnerEnvironment
+    @State private var confirmingClear = false
+
+    var body: some View {
+        let settings = environment.cacheSettings
+        Toggle(isOn: Binding(get: { settings.enabled }, set: { on in
+            var changed = settings
+            changed.enabled = on
+            model.setCache(environment.name, changed)
+        })) {
+            Text("Build cache")
+            Text("Jobs keep their checkout, dependencies and .build in \(ProvisionScript.workFolder) for the next job. Build with `swift build --scratch-path ../.build`.")
+        }
+        if settings.enabled {
+            LabeledContent("Cache") {
+                HStack {
+                    Text(model.cacheBytes(environment.name).map { "\(gigabytes($0)) of \(gigabytes(settings.limitBytes))" } ?? "Empty")
+                    Button("Clear cache…") { confirmingClear = true }
+                        .disabled(model.cacheBytes(environment.name) == nil)
+                        .confirmationDialog("Clear the \(environment.name) build cache?", isPresented: $confirmingClear) {
+                            Button("Clear cache", role: .destructive) { model.clearCache(environment.name) }
+                        } message: {
+                            Text("The next job starts from an empty cache and builds everything once. Running jobs are not affected.")
+                        }
+                }
+            }
+            Picker("Limit", selection: Binding(get: { settings.limitBytes }, set: { bytes in
+                var changed = settings
+                changed.limitBytes = bytes
+                model.setCache(environment.name, changed)
+            })) {
+                ForEach(limits(settings.limitBytes), id: \.self) { Text(gigabytes($0)).tag($0) }
+            }
+            Picker("Updated by", selection: Binding(get: { settings.updates }, set: { updates in
+                var changed = settings
+                changed.updates = updates
+                model.setCache(environment.name, changed)
+            })) {
+                ForEach(CacheUpdates.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Text(settings.updates == .allJobs
+                 ? "Every job that ends normally becomes the new cache. Every job reads it."
+                 : "Pull requests and other events read the cache but leave it as it was.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The offered limits plus the current one.
+    private func limits(_ current: UInt64) -> [UInt64] {
+        Array(Set(CacheSettings.limitChoices + [current])).sorted()
     }
 }
 

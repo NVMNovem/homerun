@@ -28,6 +28,8 @@ public struct HomerunPaths: Sendable {
     public var builds: URL { root.appendingPathComponent("builds") }
     /// Containerization's OCI image store (the vminit image).
     public var store: URL { root.appendingPathComponent("store") }
+    /// Build caches, unless the person chose another folder (``PoolConfiguration/cacheDirectory``).
+    public var caches: URL { root.appendingPathComponent("caches") }
     public var kernel: URL { root.appendingPathComponent("kernel/vmlinux") }
     public var initfs: URL { root.appendingPathComponent("initfs.ext4") }
 

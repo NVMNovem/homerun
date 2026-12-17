@@ -36,6 +36,7 @@ targets += [
         .product(name: "ContainerizationOCI", package: "containerization"),
         .product(name: "ContainerizationOS", package: "containerization"),
         .product(name: "ContainerizationExtras", package: "containerization"),
+        .product(name: "ContainerizationEXT4", package: "containerization"),
     ]),
     // The per-user launchd agent: the only process that registers runners or starts VMs.
     .executableTarget(name: "homerund", dependencies: ["HomerunCore", "HomerunMac"]),

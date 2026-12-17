@@ -39,6 +39,31 @@ jobs:
     runs-on: [self-hosted, homerun]
 ```
 
+### Build cache
+
+Each Linux environment has a build cache: one sparse ext4 disk on the Mac (40 GB limit by default).
+Every job gets its own APFS clone of it as the runner's work folder
+(`/home/runner/actions-runner/_work`, also in `$HOMERUN_CACHE`), so the checkout, `_actions`,
+dependencies and `.build` are still there from the last job. When the job ends normally its clone
+becomes the new cache; after a crash, a timeout or a stop it is thrown away. Folders of
+repositories unused for 14 days are removed, and the oldest go while the disk is over 80 % full.
+
+`actions/checkout` deletes ignored files, so keep `.build` next to the checkout:
+
+```yaml
+- run: swift build --scratch-path ../.build
+- run: swift test --scratch-path ../.build
+```
+
+In Environments you see each cache's size, clear it, change its limit, and choose whether every
+job updates it or only pushes to the default branch (others still read it). A rebuilt image starts
+with an empty cache. In Settings you can move the caches to a folder on another APFS volume, such
+as an external disk; while that volume is not connected, jobs run without a cache.
+
+The "only pushes to the default branch" choice is decided inside the VM by a job-completed hook. A
+job runs with `sudo`, so a job that sets out to can still fake that decision: it keeps ordinary pull
+requests from changing the cache, it is not a security boundary.
+
 ## Try it
 
 ```sh

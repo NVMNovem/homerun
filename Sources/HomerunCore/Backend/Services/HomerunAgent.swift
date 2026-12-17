@@ -24,6 +24,8 @@ public actor HomerunAgent: AgentConnection {
         public var imageBuild: ImageBuildSetup?
         /// Opens the Homerun service's job-event WebSocket. Nil: no pushed events (polling only).
         public var eventSockets: (any EventSocketConnector)?
+        /// Build caches, for their sizes and clearing them. Nil: this agent has none.
+        public var caches: CacheStore?
 
         public init(configurationFile: ConfigurationFile, credentials: any CredentialStore, host: any VirtualMachineHost,
                     budget: MemoryBudget, machineID: String,
@@ -32,7 +34,9 @@ public actor HomerunAgent: AgentConnection {
                     serviceAccountFile: ServiceAccountFile? = nil, transport: any HTTPTransport = URLSessionTransport(),
                     log: @escaping @Sendable (String) -> Void = { _ in },
                     sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) },
-                    imageBuild: ImageBuildSetup? = nil, eventSockets: (any EventSocketConnector)? = nil) {
+                    imageBuild: ImageBuildSetup? = nil, eventSockets: (any EventSocketConnector)? = nil,
+                    caches: CacheStore? = nil) {
+            self.caches = caches
             self.imageBuild = imageBuild
             self.eventSockets = eventSockets
             self.configurationFile = configurationFile
@@ -107,6 +111,9 @@ public actor HomerunAgent: AgentConnection {
             status.builds = await builder.status
             status.kernelProgress = await builder.kernelProgress
         }
+        if let caches = deps.caches, let configuration = try? deps.configurationFile.load() {
+            status.caches = caches.allocatedBytes(configuration.environments.map(\.name), configured: configuration.cacheDirectory)
+        }
         return status
     }
 
@@ -145,8 +152,17 @@ public actor HomerunAgent: AgentConnection {
     public func setConfiguration(_ configuration: PoolConfiguration) async throws {
         if let problem = ConfigurationFile.problem(in: configuration) { throw HomerunError.invalidConfiguration(problem) }
         let previous = try? deps.configurationFile.load()
+        // A newly chosen cache folder must be there. One chosen before may be on a volume that is
+        // not connected right now; other changes still go through.
+        if let folder = configuration.cacheDirectory, folder != previous?.cacheDirectory {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw HomerunError.invalidConfiguration("the cache folder \(folder) is not there")
+            }
+        }
         try deps.configurationFile.save(configuration)
         pruneImages(configuration.environments)
+        pruneCaches(from: previous, to: configuration)
         // Environments that are new, have no image, or whose recipe changed get a build.
         await startBuilds(configuration.environments.filter { environment in
             guard environment.recipe != nil else { return false }
@@ -156,6 +172,7 @@ public actor HomerunAgent: AgentConnection {
         guard poolTask != nil, let pool else { return }
         var same = configuration
         same.environments = previous?.environments ?? []
+        same.cacheDirectory = previous?.cacheDirectory
         if let previous, same == previous {
             // Only environments changed: the pool takes them as it runs, no restart.
             await pool.update(environments: configuration.environments)
@@ -237,6 +254,8 @@ public actor HomerunAgent: AgentConnection {
         try deps.configurationFile.save(configuration)
         await pool?.update(environments: configuration.environments)
         pruneImages(configuration.environments)
+        // A new image (another Swift, other packages) starts with an empty cache.
+        clearCache(name, configured: configuration.cacheDirectory)
         deps.log("\(name) now uses \(URL(fileURLWithPath: rootfs).lastPathComponent)")
         return configuration.environments
     }
@@ -252,6 +271,40 @@ public actor HomerunAgent: AgentConnection {
                 try FileManager.default.removeItem(atPath: file)
                 deps.log("removed the unused image \(URL(fileURLWithPath: file).lastPathComponent)")
             } catch { deps.log("could not remove \(file): \(error)") }
+        }
+    }
+
+    // MARK: Caches
+
+    public func clearCache(environment name: String) async throws {
+        guard let caches = deps.caches else { throw HomerunError.refused("This agent has no build caches.") }
+        let configuration = try deps.configurationFile.load()
+        guard configuration?.environments.contains(where: { $0.name == name }) == true else {
+            throw HomerunError.invalidConfiguration("there is no environment \(name)")
+        }
+        try caches.clear(name, configured: configuration?.cacheDirectory)
+        deps.log("cleared the \(name) build cache")
+    }
+
+    private func clearCache(_ name: String, configured: String?) {
+        guard let caches = deps.caches else { return }
+        do { try caches.clear(name, configured: configured) } catch { deps.log("could not clear the \(name) build cache: \(error)") }
+    }
+
+    /// Caches nothing uses any more: of removed environments, of environments that turned their
+    /// cache off, and all of them in the old folder when the person chose another one.
+    private func pruneCaches(from previous: PoolConfiguration?, to configuration: PoolConfiguration) {
+        guard let caches = deps.caches, let previous else { return }
+        if previous.cacheDirectory != configuration.cacheDirectory {
+            caches.clearAll(configured: previous.cacheDirectory)
+            deps.log("build caches moved to \(caches.directory(configured: configuration.cacheDirectory).path); the old ones are removed")
+            return
+        }
+        for old in previous.environments {
+            let now = configuration.environments.first { $0.name == old.name }
+            if now == nil || (old.usesCache && now?.usesCache == false) {
+                clearCache(old.name, configured: configuration.cacheDirectory)
+            }
         }
     }
 

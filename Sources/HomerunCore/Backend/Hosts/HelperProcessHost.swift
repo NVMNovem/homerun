@@ -27,10 +27,18 @@ public struct HelperProcessHost: VirtualMachineHost {
     public let paths: Paths
     /// How long `stop()` waits after SIGTERM before SIGKILL.
     public var stopGrace: Duration
+    /// Build caches. Nil: VMs get none.
+    public var caches: CacheStore?
+    /// The cache folder the person chose (``PoolConfiguration/cacheDirectory``), read at every
+    /// VM start so a change applies to the next job.
+    public var cacheDirectory: @Sendable () -> String?
 
-    public init(paths: Paths, stopGrace: Duration = .seconds(15)) {
+    public init(paths: Paths, stopGrace: Duration = .seconds(15), caches: CacheStore? = nil,
+                cacheDirectory: @escaping @Sendable () -> String? = { nil }) {
         self.paths = paths
         self.stopGrace = stopGrace
+        self.caches = caches
+        self.cacheDirectory = cacheDirectory
     }
 
     public func prepare(_ environment: RunnerEnvironment) async throws {
@@ -50,7 +58,8 @@ public struct HelperProcessHost: VirtualMachineHost {
         let request = HelperRequest(
             name: name, rootfs: environment.rootfs, vmDirectory: paths.vms.appendingPathComponent(name).path,
             kernel: paths.kernel.path, initfs: paths.initfs.path, cpus: environment.cpus,
-            memoryBytes: environment.memoryBytes, rosetta: environment.arch == .x64)
+            memoryBytes: environment.memoryBytes, rosetta: environment.arch == .x64,
+            cache: caches?.request(for: environment, vm: name, configured: cacheDirectory()))
 
         let logURL = paths.logs.appendingPathComponent("\(name).log")
         _ = fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -64,7 +73,8 @@ public struct HelperProcessHost: VirtualMachineHost {
         process.standardOutput = stdout
         process.standardError = log
 
-        let machine = HelperMachine(process: process, stdin: stdin, vmDirectory: request.vmDirectory, grace: stopGrace)
+        let machine = HelperMachine(process: process, stdin: stdin, vmDirectory: request.vmDirectory,
+                                    cacheClone: request.cache?.clone, grace: stopGrace)
         let parser = ParserBox()
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
@@ -134,9 +144,10 @@ public struct HelperProcessHost: VirtualMachineHost {
 
     public func removeLeftovers() async -> Int {
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: paths.vms, includingPropertiesForKeys: nil) else { return 0 }
+        let items = (try? fm.contentsOfDirectory(at: paths.vms, includingPropertiesForKeys: nil)) ?? []
         var removed = 0
         for item in items where (try? fm.removeItem(at: item)) != nil { removed += 1 }
+        if let caches { _ = caches.removeClones(configured: cacheDirectory()) }
         return removed
     }
 }
@@ -177,16 +188,18 @@ final class HelperMachine: RunningMachine, @unchecked Sendable {
     private let process: Process
     private let stdin: Pipe
     private let vmDirectory: String
+    private let cacheClone: String?
     private let grace: Duration
     private let lock = NSLock()
     private var exitCode: Int32?
     private var waiters: [CheckedContinuation<Int32, Never>] = []
     private var stopping = false
 
-    init(process: Process, stdin: Pipe, vmDirectory: String, grace: Duration) {
+    init(process: Process, stdin: Pipe, vmDirectory: String, cacheClone: String? = nil, grace: Duration) {
         self.process = process
         self.stdin = stdin
         self.vmDirectory = vmDirectory
+        self.cacheClone = cacheClone
         self.grace = grace
     }
 
@@ -225,7 +238,8 @@ final class HelperMachine: RunningMachine, @unchecked Sendable {
         } else {
             await waitUntilExit()
         }
-        // The helper deletes it; a SIGKILLed helper cannot.
+        // The helper deletes them; a SIGKILLed helper cannot. A promoted clone is gone already.
         try? FileManager.default.removeItem(atPath: vmDirectory)
+        if let cacheClone { try? FileManager.default.removeItem(atPath: cacheClone) }
     }
 }

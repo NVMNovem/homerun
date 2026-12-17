@@ -53,3 +53,16 @@ import Testing
         #expect(ProvisionScript.usageSnippet(swift: "6.3") == #"- run: echo /opt/swift/6.3/usr/bin >> "$GITHUB_PATH""#)
     }
 }
+
+@Suite struct ProvisionScriptCacheTests {
+    @Test func theEntrypointKeepsTheCacheNonceFromTheJob() {
+        let entry = ProvisionScript.entrypoint
+        #expect(entry.contains("unset HOMERUN_CACHE_NONCE HOMERUN_CACHE_UPDATES"))
+        #expect(entry.contains("export ACTIONS_RUNNER_HOOK_JOB_COMPLETED="))
+        #expect(entry.contains(ProvisionScript.jobCompletedHook))
+        #expect(entry.contains(#"echo "homerun-cache $nonce keep""#))
+        // Promoted only after a normal exit and the hook's yes.
+        #expect(entry.contains(#"[ "$status" -eq 0 ] && [ -f /tmp/homerun-cache-keep ]"#))
+        #expect(ProvisionScript.workFolder == "/home/runner/actions-runner/_work")
+    }
+}

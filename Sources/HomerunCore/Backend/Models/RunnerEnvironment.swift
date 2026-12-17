@@ -22,10 +22,13 @@ public struct RunnerEnvironment: Sendable, Equatable, Codable, Identifiable {
     public var built: BuiltImage?
     /// The image before the last build, kept one build longer (``ImageRetention``).
     public var previousRootfs: String?
+    /// The build cache. Nil: the defaults (on, 40 GB, every job updates it).
+    public var cache: CacheSettings?
 
     public init(name: String, os: RunnerOS = .linux, arch: RunnerArch = .arm64, rootfs: String,
                 cpus: Int = 4, memoryBytes: UInt64 = 8 * .gibibyte, isDefault: Bool = true,
-                recipe: EnvironmentRecipe? = nil, built: BuiltImage? = nil, previousRootfs: String? = nil) {
+                recipe: EnvironmentRecipe? = nil, built: BuiltImage? = nil, previousRootfs: String? = nil,
+                cache: CacheSettings? = nil) {
         self.name = name
         self.os = os
         self.arch = arch
@@ -36,7 +39,17 @@ public struct RunnerEnvironment: Sendable, Equatable, Codable, Identifiable {
         self.recipe = recipe
         self.built = built
         self.previousRootfs = previousRootfs
+        self.cache = cache
     }
+
+    /// The cache settings in effect.
+    public var cacheSettings: CacheSettings {
+        get { cache ?? CacheSettings() }
+        set { cache = newValue }
+    }
+
+    /// Jobs get a build cache. Linux VMs only for now.
+    public var usesCache: Bool { os == .linux && cacheSettings.enabled }
 
     /// Has an image to boot.
     public var hasImage: Bool { !rootfs.isEmpty }

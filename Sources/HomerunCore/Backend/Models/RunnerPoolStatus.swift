@@ -57,12 +57,15 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     public var kernelProgress: Double?
     /// Jobs this Mac finished since it started serving, newest first (at most `recentJobLimit`).
     public var recentJobs: [FinishedJob]
+    /// Bytes on disk of each environment's build cache that exists.
+    public var caches: [String: UInt64]
 
     public static let recentJobLimit = 20
 
     public init(serving: Bool = false, runners: [RunnerSnapshot] = [], budgetBytes: UInt64 = 0,
                 usedBytes: UInt64 = 0, problem: String? = nil, warnings: [String] = [],
-                builds: [ImageBuild] = [], kernelProgress: Double? = nil, recentJobs: [FinishedJob] = []) {
+                builds: [ImageBuild] = [], kernelProgress: Double? = nil, recentJobs: [FinishedJob] = [],
+                caches: [String: UInt64] = [:]) {
         self.serving = serving
         self.runners = runners
         self.budgetBytes = budgetBytes
@@ -72,10 +75,11 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
         self.builds = builds
         self.kernelProgress = kernelProgress
         self.recentJobs = recentJobs
+        self.caches = caches
     }
 
     private enum CodingKeys: String, CodingKey {
-        case serving, runners, budgetBytes, usedBytes, problem, warnings, builds, kernelProgress, recentJobs
+        case serving, runners, budgetBytes, usedBytes, problem, warnings, builds, kernelProgress, recentJobs, caches
     }
 
     /// Lenient about fields an older agent does not send yet, so the app can still show it.
@@ -90,6 +94,7 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
         builds = try c.decodeIfPresent([ImageBuild].self, forKey: .builds) ?? []
         kernelProgress = try c.decodeIfPresent(Double.self, forKey: .kernelProgress)
         recentJobs = try c.decodeIfPresent([FinishedJob].self, forKey: .recentJobs) ?? []
+        caches = try c.decodeIfPresent([String: UInt64].self, forKey: .caches) ?? [:]
     }
 
     /// The build of `environment` that is queued or running, if any.

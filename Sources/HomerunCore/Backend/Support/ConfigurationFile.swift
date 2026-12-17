@@ -45,6 +45,12 @@ public struct ConfigurationFile: Sendable {
         if let bad = configuration.environments.first(where: { $0.recipe?.problem != nil }) {
             return "\(bad.name): \(bad.recipe!.problem!)"
         }
+        if let bad = configuration.environments.first(where: { $0.cache?.problem != nil }) {
+            return "\(bad.name): \(bad.cache!.problem!)"
+        }
+        if let folder = configuration.cacheDirectory, !folder.hasPrefix("/") {
+            return "the cache folder \(folder) is not an absolute path"
+        }
         switch configuration.scope {
         case let .organization(name, group):
             if name.isEmpty { return "the organisation name is empty" }

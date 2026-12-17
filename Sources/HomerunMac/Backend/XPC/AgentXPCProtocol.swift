@@ -19,6 +19,7 @@ import Foundation
     func buildImage(_ environment: String, reply: @escaping @Sendable (String?) -> Void)
     func cancelImageBuild(_ environment: String, reply: @escaping @Sendable (String?) -> Void)
     func installKernel(reply: @escaping @Sendable (String?) -> Void)
+    func clearCache(_ environment: String, reply: @escaping @Sendable (String?) -> Void)
     func accounts(reply: @escaping @Sendable (Data?, String?) -> Void)
     func runnerGroups(_ organization: String, reply: @escaping @Sendable (Data?, String?) -> Void)
     func repositories(_ owner: String, reply: @escaping @Sendable (Data?, String?) -> Void)
