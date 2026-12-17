@@ -5,10 +5,10 @@ import Testing
 @Suite struct RunnerPoolTests {
     func pool(_ scope: RunnerScope, _ envs: [RunnerEnvironment] = [environment()], memory: UInt64 = 16,
               registry: FakeRegistry, host: FakeHost, fallback: FallbackVariable? = nil,
-              idleRecycle: Int = 3600, collect: StatusLog? = nil, publicOverrides: [String] = []) -> RunnerPool {
+              heartbeat: HeartbeatVariable? = nil, idleRecycle: Int = 3600, collect: StatusLog? = nil, publicOverrides: [String] = []) -> RunnerPool {
         RunnerPool(configuration: PoolConfiguration(scope: scope, environments: envs, idleRecycleSeconds: idleRecycle,
                                                     pollSeconds: 1, publicRepositoryOverrides: publicOverrides,
-                                                    fallbackVariable: fallback),
+                                                    fallbackVariable: fallback, heartbeatVariable: heartbeat),
                    registry: registry, host: host, budget: MemoryBudget(installedBytes: memory * gib),
                    machineID: "mac1", sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
                    onStatus: { collect?.add($0) })
@@ -140,6 +140,49 @@ import Testing
         // Nothing is left registered or running after a clean stop.
         #expect(await registry.removed.count == (await registry.registered.count))
         #expect(await host.machines.allSatisfy { $0.stops >= 1 })
+    }
+
+    // MARK: Heartbeat (token path)
+
+    @Test func theHeartbeatStartsOnceARunnerListensAndSaysStoppedAtTheEnd() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let task = Task { await pool(Self.org, registry: registry, host: host, heartbeat: HeartbeatVariable()).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        #expect(await registry.values(of: "HOMERUN_HEARTBEAT").isEmpty)
+        await host.machines[0].listen()
+        #expect(await eventually { await registry.values(of: "HOMERUN_HEARTBEAT").count >= 2 })
+        let first = Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT")[0])
+        #expect(first?.os == ["linux"])
+        #expect(await registry.variableWrites.allSatisfy { $0.target == .organization("NVMNovem") })
+        task.cancel(); await task.value
+        #expect(Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == [])
+        // The routing variable is untouched when only the heartbeat is on.
+        #expect(await registry.variables.isEmpty)
+    }
+
+    @Test func drainingSaysStoppedAtOnceWhileTheBusyJobFinishes() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let pool = pool(Self.org, registry: registry, host: host, heartbeat: HeartbeatVariable())
+        let task = Task { await pool.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let machine = await host.machines[0]
+        machine.listen(); machine.runJob()
+        #expect(await eventually { await registry.values(of: "HOMERUN_HEARTBEAT").count >= 1 })
+        await pool.drain()
+        #expect(await eventually { Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == [] })
+        machine.finish()
+        await task.value
+        #expect(Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == [])
+    }
+
+    @Test func noHeartbeatWhenItIsNotTurnedOn() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let task = Task { await pool(Self.org, registry: registry, host: host).run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        await host.machines[0].listen()
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel(); await task.value
+        #expect(await registry.values(of: "HOMERUN_HEARTBEAT").isEmpty)
     }
 
     // MARK: On demand (repositories)

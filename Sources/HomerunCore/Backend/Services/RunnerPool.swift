@@ -43,6 +43,9 @@ public actor RunnerPool {
     private var serving = false
     private var draining = false
     private var variableSet = false
+    /// A runner listened once: the routing variable and the heartbeat say this Mac serves.
+    private var announced = false
+    private var heartbeatTask: Task<Void, Never>?
     private var problem: String?
     private var warnings: [String: String] = [:]
     private var changeWaiters: [CheckedContinuation<Void, Never>] = []
@@ -142,6 +145,7 @@ public actor RunnerPool {
         guard serving else { return }
         log("draining: no new jobs; running jobs finish")
         stopIdle()
+        writeStoppedHeartbeat()
         publish()
     }
 
@@ -187,6 +191,12 @@ public actor RunnerPool {
         // until each runner is removed.
         if draining && !Task.isCancelled { stopIdle() } else { supervisors.values.forEach { $0.cancel() } }
         while !live.isEmpty { await waitForChange(ignoringCancellation: true) }
+        if let task = heartbeatTask {
+            task.cancel()
+            await task.value
+            heartbeatTask = nil
+            await writeStoppedHeartbeat().value
+        }
         if variableSet, let variable = configuration.fallbackVariable {
             let targets = configuration.scope.targets
             let registry = registry
@@ -492,13 +502,55 @@ public actor RunnerPool {
     }
 
     /// The variable flips to the serving value once a runner is actually listening, not when the
-    /// agent starts, so it never points at a Mac that cannot take the job.
+    /// agent starts, so it never points at a Mac that cannot take the job. The heartbeat starts
+    /// then too.
     private func announceServing() async {
-        guard !variableSet, let variable = configuration.fallbackVariable else { return }
+        guard !announced, !draining else { return }
+        announced = true
+        startHeartbeat()
+        guard let variable = configuration.fallbackVariable else { return }
         variableSet = true
         for target in configuration.scope.targets {
             do { try await registry.setVariable(at: target, name: variable.name, value: variable.servingValue) } catch {
                 log("could not set \(variable.name) at \(target): \(error)")
+            }
+        }
+    }
+
+    // MARK: Heartbeat (token path, M3.7)
+
+    /// The operating systems served right now, for the heartbeat. Empty while draining.
+    private var servedSystems: [RunnerOS] {
+        guard serving, !draining else { return [] }
+        return configuration.environments.filter(\.hasImage).map(\.os)
+    }
+
+    private func startHeartbeat() {
+        guard heartbeatTask == nil, let variable = configuration.heartbeatVariable else { return }
+        let writer = HeartbeatWriter(
+            variable: variable,
+            serving: { [weak self] in await self?.servedSystems ?? [] },
+            write: { [registry, targets = configuration.scope.targets] heartbeat in
+                for target in targets {
+                    try await registry.setVariable(at: target, name: variable.name, value: heartbeat.encoded)
+                }
+            },
+            sleep: sleep, log: log)
+        heartbeatTask = Task { await writer.run() }
+    }
+
+    /// Says at once that this Mac stopped, so workflows do not wait for the heartbeat to go stale.
+    /// Detached: a cancelled task's network calls fail at once.
+    @discardableResult
+    private func writeStoppedHeartbeat() -> Task<Void, Never> {
+        guard announced, let variable = configuration.heartbeatVariable else { return Task {} }
+        let registry = registry, targets = configuration.scope.targets, log = log
+        let value = Heartbeat.stopped(at: Date()).encoded
+        return Task.detached {
+            for target in targets {
+                do { try await registry.setVariable(at: target, name: variable.name, value: value) } catch {
+                    log("could not write \(variable.name) at \(target): \(error)")
+                }
             }
         }
     }

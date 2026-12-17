@@ -39,6 +39,40 @@ jobs:
     runs-on: [self-hosted, homerun]
 ```
 
+### When the Mac is away
+
+A job that asks for Homerun waits while the Mac sleeps or is off. Two ways to send it to a
+GitHub-hosted runner instead (the GitHub screen shows both snippets, and so does `homerun route`):
+
+- **The heartbeat** (`homerun setup --heartbeat`). While it serves, the agent writes
+  `HOMERUN_HEARTBEAT` every minute (`{"at":…,"os":["linux"],"v":1}`), and writes a stopped one when
+  it stops. The [`NVMNovem/homerun-route`](https://github.com/NVMNovem/homerun-route) action reads
+  it in a small job on GitHub-hosted (about one billed minute per run) and answers Homerun's labels
+  while the heartbeat is under three minutes old, else `ubuntu-24.04` (`macos-15` for macOS jobs).
+  It needs nothing but the token, so it is the fallback for the token path.
+
+  ```yaml
+  jobs:
+    route:
+      runs-on: ubuntu-latest
+      outputs:
+        runs-on: ${{ steps.route.outputs.runs-on }}
+      steps:
+        - id: route
+          uses: NVMNovem/homerun-route@1
+          with:
+            heartbeat: ${{ vars.HOMERUN_HEARTBEAT }}
+    build:
+      needs: route
+      runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
+  ```
+
+- **The routing variable** (`homerun setup --routing-variable`): `runs-on: ${{ vars.HOMERUN_RUNNER
+  || 'ubuntu-24.04' }}`. No extra job. The agent sets it once a runner listens and resets it when
+  it stops; with the Homerun service, its watchdog also resets it when the Mac goes silent with jobs
+  waiting. With only a token nothing resets it after a crash or a lost network, so use the
+  heartbeat there.
+
 ### Build cache
 
 Each Linux environment has a build cache: one sparse ext4 disk on the Mac (40 GB limit by default).

@@ -51,6 +51,10 @@ public struct ConfigurationFile: Sendable {
         if let folder = configuration.cacheDirectory, !folder.hasPrefix("/") {
             return "the cache folder \(folder) is not an absolute path"
         }
+        if let heartbeat = configuration.heartbeatVariable {
+            if !heartbeat.name.hasPrefix("HOMERUN_") { return "the heartbeat variable must start with HOMERUN_" }
+            if !(15...600).contains(heartbeat.intervalSeconds) { return "the heartbeat interval must be 15 to 600 seconds" }
+        }
         switch configuration.scope {
         case let .organization(name, group):
             if name.isEmpty { return "the organisation name is empty" }

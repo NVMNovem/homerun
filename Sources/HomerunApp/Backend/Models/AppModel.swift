@@ -325,6 +325,24 @@ final class AppModel {
         }
     }
 
+    // MARK: Routing (M3.2, M3.7)
+
+    /// Turns the routing variable and the heartbeat on or off. A running pool restarts after its
+    /// running jobs finish, so the change applies.
+    func setRouting(variable: Bool, heartbeat: Bool) {
+        perform { [self] in
+            guard var configuration = try await connection.configuration() else { throw AppError("Choose what to serve first.") }
+            configuration.fallbackVariable = variable ? (configuration.fallbackVariable ?? FallbackVariable()) : nil
+            configuration.heartbeatVariable = heartbeat ? (configuration.heartbeatVariable ?? HeartbeatVariable()) : nil
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     func build(_ environment: String) -> ImageBuild? {
         status?.builds.first { $0.environment == environment }
     }
