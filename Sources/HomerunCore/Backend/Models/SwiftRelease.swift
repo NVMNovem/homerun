@@ -34,6 +34,22 @@ public struct SwiftRelease: Sendable, Equatable, Identifiable {
             .sorted { SwiftVersion.isOrderedBefore($1.version, $0.version) }
     }
 
+    /// For each installed toolchain with a newer patch release of the same minor version, that
+    /// release ("6.2.3" → "6.2.4"). A new minor (6.3) is a choice, not an update, so it is left out.
+    public static func updates(installed: [String], releases: [SwiftRelease]) -> [String: String] {
+        var result: [String: String] = [:]
+        for version in installed {
+            guard let have = SwiftVersion(string: version) else { continue }
+            let newest = releases.compactMap { release -> (String, SwiftVersion)? in
+                guard let v = SwiftVersion(string: release.version), v.parts.prefix(2) == have.parts.prefix(2), have < v,
+                      !installed.contains(release.version) else { return nil }
+                return (release.version, v)
+            }.max { $0.1 < $1.1 }
+            if let newest { result[version] = newest.0 }
+        }
+        return result
+    }
+
     /// Used when swift.org cannot be reached.
     public static let fallback = SwiftRelease(version: "6.2.4")
 }

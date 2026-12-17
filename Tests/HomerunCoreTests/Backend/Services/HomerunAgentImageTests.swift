@@ -46,6 +46,20 @@ import Testing
         try await a.stop(drain: false)
     }
 
+    @Test func aNewerRunnerRebuildsEnvironmentsThatFollowTheLatest() async throws {
+        let a = agent()
+        let pinned = EnvironmentRecipe(swiftVersions: ["6.2.4"], runnerVersion: "2.330.0")
+        var configuration = configuration()
+        configuration.environments.append(RunnerEnvironment(name: "pinned", rootfs: "", isDefault: false, recipe: pinned))
+        try await a.setConfiguration(configuration)
+        #expect(await eventually { (try? await a.configuration()?.environments.allSatisfy(\.hasImage)) == true })
+        #expect(await a.checkRunnerUpdates().isEmpty)
+        backend.setLatestRunner("2.341.0")
+        #expect(await a.checkRunnerUpdates() == ["default"])
+        #expect(await eventually { (try? await a.configuration()?.environments[0].built?.runnerVersion) == "2.341.0" })
+        #expect(try await a.configuration()?.environments[1].built?.runnerVersion == "2.330.0")
+    }
+
     @Test func aNewImageStartsWithAnEmptyCache() async throws {
         let store = CacheStore(defaultDirectory: dir.appendingPathComponent("caches"))
         let a = agent(caches: store)
