@@ -87,6 +87,9 @@ public final class AgentXPCServer: NSObject, NSXPCListenerDelegate, @unchecked S
         func buildImage(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
             done(reply) { try await self.agent.buildImage(environment: environment) }
         }
+        func clearCache(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
+            done(reply) { try await self.agent.clearCache(environment: environment) }
+        }
         func cancelImageBuild(_ environment: String, reply: @escaping @Sendable (String?) -> Void) {
             done(reply) { try await self.agent.cancelImageBuild(environment: environment) }
         }

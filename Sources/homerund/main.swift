@@ -20,10 +20,14 @@ do { lock = try AgentLock(path: paths.lock.path) } catch {
 
 let budget = MemoryBudget(installedBytes: ProcessInfo.processInfo.physicalMemory,
                           performanceCores: MacSystemFacts.performanceCores)
+let configurationFile = ConfigurationFile(url: paths.configuration)
+let caches = CacheStore(defaultDirectory: paths.caches)
 let host = HelperProcessHost(paths: .init(helper: paths.helper, kernel: paths.kernel, initfs: paths.initfs,
-                                          vms: paths.vms, logs: paths.logs))
+                                          vms: paths.vms, logs: paths.logs),
+                             caches: caches,
+                             cacheDirectory: { ((try? configurationFile.load()) ?? nil)?.cacheDirectory })
 let agent = HomerunAgent(.init(
-    configurationFile: ConfigurationFile(url: paths.configuration),
+    configurationFile: configurationFile,
     credentials: KeychainCredentialStore(),
     host: host, budget: budget, machineID: MachineIdentity.current,
     facts: { MacSystemFacts.gather(paths: paths) },
@@ -34,7 +38,8 @@ let agent = HomerunAgent(.init(
         paths: .init(images: paths.images, downloads: paths.downloads, builds: paths.builds, logs: paths.logs,
                      kernel: paths.kernel, initfs: paths.initfs, store: paths.store),
         backend: MacImageBuildBackend(paths: paths, host: host, log: log.write)),
-    eventSockets: URLSessionEventSocketConnector()))
+    eventSockets: URLSessionEventSocketConnector(),
+    caches: caches))
 
 let server = AgentXPCServer(agent: agent, log: log.write)
 server.resume()

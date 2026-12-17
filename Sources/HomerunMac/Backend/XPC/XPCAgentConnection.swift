@@ -115,6 +115,9 @@ extension XPCAgentConnection {
     public func installKernel() async throws {
         try await call { agent, done in agent.installKernel { done(self.check($0)) } }
     }
+    public func clearCache(environment: String) async throws {
+        try await call { agent, done in agent.clearCache(environment) { done(self.check($0)) } }
+    }
 }
 
 /// Resumes a continuation at most once.

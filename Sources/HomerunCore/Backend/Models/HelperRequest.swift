@@ -19,11 +19,14 @@ public struct HelperRequest: Sendable, Equatable, Codable {
     public var user: String
     public var workingDirectory: String
     public var path: String
+    /// The environment's build cache, mounted at ``ProvisionScript/workFolder``. Nil: no cache.
+    public var cache: CacheRequest?
 
     public init(name: String, rootfs: String, vmDirectory: String, kernel: String, initfs: String,
                 cpus: Int, memoryBytes: UInt64, rosetta: Bool = false, user: String = "runner",
                 workingDirectory: String = "/home/runner/actions-runner",
-                path: String = "/opt/swift/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin") {
+                path: String = "/opt/swift/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                cache: CacheRequest? = nil) {
         self.name = name
         self.rootfs = rootfs
         self.vmDirectory = vmDirectory
@@ -35,5 +38,6 @@ public struct HelperRequest: Sendable, Equatable, Codable {
         self.user = user
         self.workingDirectory = workingDirectory
         self.path = path
+        self.cache = cache
     }
 }

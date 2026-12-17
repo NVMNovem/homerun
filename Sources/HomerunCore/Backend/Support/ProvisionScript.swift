@@ -167,29 +167,118 @@ public enum ProvisionScript {
 
         """#
 
+    /// The runner's work folder (`_work` next to actions/runner), where the build cache is mounted.
+    public static let workFolder = "/home/runner/actions-runner/_work"
+
+    /// Runs inside the job (as the runner's job-completed hook) when the VM has a build cache.
+    /// Marks the repository's folder as used and, if the environment lets this job update the
+    /// cache (`updates`: `all` or `default-branch`), leaves `/tmp/homerun-cache-keep` for the
+    /// entrypoint. Never fails: a failing hook would fail the job.
+    public static let jobCompletedHook = #"""
+        set +e
+        # Homerun: decides whether this job's changes to the build cache are kept.
+        ws="${RUNNER_WORKSPACE:-}"
+        if [ -z "$ws" ] && [ -n "${GITHUB_WORKSPACE:-}" ]; then ws=$(dirname "$GITHUB_WORKSPACE"); fi
+        case "$ws" in "$HOMERUN_CACHE"/?*) [ -d "$ws" ] && touch "$ws" ;; esac
+        keep=no
+        case "$updates" in
+        all) keep=yes ;;
+        default-branch)
+            # A push event has one default_branch, the repository's.
+            default=$(grep -o '"default_branch": *"[^"]*"' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null \
+                | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$default" ] && [ "$GITHUB_REF" = "refs/heads/$default" ]; then
+                keep=yes
+            fi
+            ;;
+        esac
+        if [ "$keep" = yes ]; then
+            : > /tmp/homerun-cache-keep
+            echo "Homerun: this job updates the build cache."
+        else
+            echo "Homerun: this job leaves the build cache as it was (only pushes to the default branch update it)."
+        fi
+        exit 0
+
+        """#
+
+    /// Cleans the cache after a job, before it becomes the new cache: repository folders unused
+    /// for 14 days go, and while the disk is over 80 % full the oldest ones go too.
+    public static let pruneCache = #"""
+        prune_cache() {
+            local w="$HOMERUN_CACHE" oldest
+            sudo find "$w" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name lost+found -mtime +14 -exec rm -rf {} +
+            while [ "$(df --output=pcent "$w" | tail -n 1 | tr -dc 0-9)" -gt 80 ]; do
+                oldest=$(find "$w" -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name lost+found -printf '%T@ %p\n' \
+                    | sort -n | head -n 1 | cut -d' ' -f2-)
+                if [ -z "$oldest" ]; then sudo rm -rf "$w/_actions" "$w/_tool" "$w/_temp"; break; fi
+                sudo rm -rf "$oldest"
+            done
+        }
+
+        """#
+
     /// Starts the one-job runner. JITCONFIG arrives in this process's environment only; it is
     /// unset before the runner starts, so the job's own steps never see it. `homerun-vm` runs the
     /// current version with `bash -c` (the copy in older images is not used), so a change here
     /// needs no image rebuild. It installs ``jobStartedHook`` and copies the line the hook writes
     /// to the console, where the agent reads it.
+    ///
+    /// With a build cache (`HOMERUN_CACHE_NONCE` set), the cache disk is mounted at
+    /// ``workFolder``; ``jobCompletedHook`` says whether the job may update it, and when the runner
+    /// exits normally the entrypoint cleans the cache (``pruneCache``) and prints
+    /// `homerun-cache <nonce> keep`, which tells `homerun-vm` to promote the VM's clone.
     public static let entrypoint = #"""
         #!/bin/bash
         set -euo pipefail
         : "${JITCONFIG:?JITCONFIG is not set}"
         cfg="$JITCONFIG"
         unset JITCONFIG
+        nonce="${HOMERUN_CACHE_NONCE:-}"
+        updates="${HOMERUN_CACHE_UPDATES:-}"
+        unset HOMERUN_CACHE_NONCE HOMERUN_CACHE_UPDATES
+        case "$updates" in all|default-branch) ;; *) updates=none ;; esac
         cd /home/runner/actions-runner
         hook=/tmp/homerun-job-started.sh
         cat > "$hook" <<'HOMERUN_HOOK'
         \#(jobStartedHook)HOMERUN_HOOK
         chmod 0755 "$hook"
         export ACTIONS_RUNNER_HOOK_JOB_STARTED="$hook"
-        runner=$$
+        if [ -n "$nonce" ] && [ -n "${HOMERUN_CACHE:-}" ]; then
+            sudo chown runner:runner "$HOMERUN_CACHE"
+            completed=/tmp/homerun-job-completed.sh
+            {
+                echo '#!/bin/bash'
+                echo "updates=$updates"
+                cat <<'HOMERUN_HOOK'
+        \#(jobCompletedHook)HOMERUN_HOOK
+            } > "$completed"
+            chmod 0755 "$completed"
+            export ACTIONS_RUNNER_HOOK_JOB_COMPLETED="$completed"
+        else
+            nonce=""
+            unset HOMERUN_CACHE
+        fi
+        \#(pruneCache)runner=$$
         (
             while [ ! -s /tmp/homerun-job ] && kill -0 "$runner" 2>/dev/null; do sleep 1; done
             if [ -s /tmp/homerun-job ]; then cat /tmp/homerun-job; fi
         ) &
-        exec ./run.sh --jitconfig "$cfg"
+        ./run.sh --jitconfig "$cfg" &
+        pid=$!
+        trap 'kill -TERM "$pid" 2>/dev/null || true' TERM INT
+        status=0
+        wait "$pid" || status=$?
+        while kill -0 "$pid" 2>/dev/null; do
+            status=0
+            wait "$pid" || status=$?
+        done
+        if [ -n "$nonce" ] && [ "$status" -eq 0 ] && [ -f /tmp/homerun-cache-keep ]; then
+            prune_cache || true
+            sync
+            echo "homerun-cache $nonce keep"
+        fi
+        exit "$status"
 
         """#
 

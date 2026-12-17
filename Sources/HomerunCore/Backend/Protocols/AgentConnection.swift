@@ -35,11 +35,15 @@ public protocol AgentConnection: Sendable {
     func accounts() async throws -> [AccountChoice]
     func runnerGroups(organization: String) async throws -> [RunnerGroupFacts]
     func repositories(owner: String) async throws -> [RepositoryChoice]
+    /// Deletes an environment's build cache; its next job starts with an empty one. Sizes are in
+    /// ``RunnerPoolStatus/caches``.
+    func clearCache(environment: String) async throws
     /// The last `lines` lines of the agent's log, or of one runner's console output.
     func logs(runner: String?, lines: Int) async throws -> String
 }
 
 public extension AgentConnection {
+    func clearCache(environment: String) async throws { throw HomerunError.refused("This agent has no build caches.") }
     func accounts() async throws -> [AccountChoice] { throw HomerunError.refused("This agent cannot list accounts.") }
     func runnerGroups(organization: String) async throws -> [RunnerGroupFacts] {
         throw HomerunError.refused("This agent cannot list runner groups.")
