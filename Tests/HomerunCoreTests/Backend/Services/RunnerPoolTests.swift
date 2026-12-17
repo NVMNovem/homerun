@@ -185,6 +185,21 @@ import Testing
         #expect(await registry.values(of: "HOMERUN_HEARTBEAT").isEmpty)
     }
 
+    // MARK: Disk
+
+    @Test func aFullDiskStartsNoJobAndSaysWhy() async {
+        let registry = FakeRegistry(), host = FakeHost(), log = StatusLog()
+        let pool = RunnerPool(configuration: PoolConfiguration(scope: Self.org, environments: [environment()]),
+                              registry: registry, host: host, budget: MemoryBudget(installedBytes: 16 * gib), machineID: "mac1",
+                              sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
+                              onStatus: { log.add($0) }, freeDiskBytes: { 4 * gib })
+        let task = Task { await pool.run() }
+        #expect(await eventually { log.problems.contains { $0.contains("disk space") } })
+        #expect(await host.machines.isEmpty)
+        #expect(await registry.registered.isEmpty)
+        task.cancel(); await task.value
+    }
+
     // MARK: Power and heat (pause)
 
     @Test func pausingStopsIdleRunnersLetsTheBusyOneFinishAndSaysAway() async {

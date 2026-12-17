@@ -34,6 +34,8 @@ struct EnvironmentsView: View {
             }
         }
         .formStyle(.grouped)
+        // For "update available" next to each environment's toolchains.
+        .task { await model.loadSwiftReleases() }
         .sheet(item: $editing) { draft in
             EnvironmentEditor(draft: draft) { editing = nil }
                 .environment(model)
@@ -64,6 +66,17 @@ private struct EnvironmentSection: View {
                 LabeledContent("Swift") {
                     Text(recipe.swiftVersions.isEmpty ? "None"
                          : recipe.swiftVersions.map { $0 == recipe.effectiveDefaultSwift ? "\($0) (default)" : $0 }.joined(separator: ", "))
+                }
+                let updates = SwiftRelease.updates(installed: recipe.swiftVersions, releases: model.swiftReleases)
+                if !updates.isEmpty {
+                    HStack {
+                        Label(updates.keys.sorted(by: SwiftVersion.isOrderedBefore)
+                                .map { "Swift \($0) → \(updates[$0]!) is available" }.joined(separator: ", "),
+                              systemImage: "arrow.up.circle")
+                            .font(.callout)
+                        Spacer()
+                        Button("Update…", action: edit)
+                    }
                 }
                 if !recipe.aptPackages.isEmpty {
                     LabeledContent("Extra packages", value: recipe.aptPackages.joined(separator: " "))

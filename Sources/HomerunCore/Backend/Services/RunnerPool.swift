@@ -29,6 +29,7 @@ public actor RunnerPool {
     private let sleep: Sleep
     private let log: @Sendable (String) -> Void
     private let onStatus: @Sendable (RunnerPoolStatus) -> Void
+    private let freeDiskBytes: (@Sendable () -> UInt64)?
 
     private var live: [String: LiveRunner] = [:]
     /// Finished jobs, newest first.
@@ -77,7 +78,9 @@ public actor RunnerPool {
                 budget: MemoryBudget, machineID: String,
                 sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
                 log: @escaping @Sendable (String) -> Void = { _ in },
-                onStatus: @escaping @Sendable (RunnerPoolStatus) -> Void = { _ in }) {
+                onStatus: @escaping @Sendable (RunnerPoolStatus) -> Void = { _ in },
+                freeDiskBytes: (@Sendable () -> UInt64)? = nil) {
+        self.freeDiskBytes = freeDiskBytes
         self.configuration = configuration
         self.registry = registry
         self.host = host
@@ -389,6 +392,9 @@ public actor RunnerPool {
     @discardableResult
     private func launch(_ environment: RunnerEnvironment, at target: RunnerTarget,
                         committed: Bool, warm: Bool) async throws -> String {
+        if let free = freeDiskBytes?(), let refusal = DiskGate.refusalForJob(freeBytes: free) {
+            throw HomerunError.refused(refusal)
+        }
         try await checkGate(target)
         // Before registering: a runner registered for a VM that cannot start would look idle on
         // GitHub and be offered jobs it can never run.

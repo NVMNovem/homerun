@@ -121,7 +121,10 @@ notarized yet. `homerun --version` and Settings, About show which version, build
 Homerun downloads the Linux kernel (Kata Containers' guest kernel, checksummed) and builds each
 environment's image on the Mac: stock Ubuntu 24.04, the GitHub runner and the Swift toolchains you
 pick, plus your own packages and script, in a build VM. New jobs switch to a new image when it is
-ready; running jobs finish on the old one. To build from source instead:
+ready; running jobs finish on the old one. Once a day the agent checks for a newer GitHub runner and rebuilds the
+environments that follow the latest one; Environments says when a newer Swift patch release is out.
+Images nothing uses any more are deleted. Jobs do not start while less than 10 GB of disk is free
+(builds need 25 GB); the app says why. To build from source instead:
 `Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
 
 ## Layout
