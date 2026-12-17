@@ -41,16 +41,16 @@ public final class LinuxVirtualMachine: @unchecked Sendable {
         // The build cache: this VM's own clone of the environment's cache disk. Without it (folder
         // missing, volume cannot clone, disk cannot be made) the job still runs, only slower.
         let cache: (disk: CacheDisk, generation: CacheDisk.Generation, nonce: String)? = {
-            guard let cacheRequest = request.cache else { return nil }
+            guard let cacheRequest = self.request.cache else { return nil }
             let disk = CacheDisk(request: cacheRequest,
                                  format: { path, bytes in try LinuxVirtualMachine.formatCacheDisk(path, bytes) },
                                  clone: { source, destination in try LinuxVirtualMachine.cloneFile(source, destination) })
             do {
                 let generation = try disk.checkOut()
-                log("build cache: \(cacheRequest.disk)")
+                self.log("build cache: \(cacheRequest.disk)")
                 return (disk, generation, UUID().uuidString)
             } catch {
-                log("running without the build cache: \(error)")
+                self.log("running without the build cache: \(error)")
                 return nil
             }
         }()
