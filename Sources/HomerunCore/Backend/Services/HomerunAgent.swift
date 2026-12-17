@@ -26,6 +26,8 @@ public actor HomerunAgent: AgentConnection {
         public var eventSockets: (any EventSocketConnector)?
         /// Build caches, for their sizes and clearing them. Nil: this agent has none.
         public var caches: CacheStore?
+        /// Holds off idle sleep (true) or lets the Mac sleep again (false). M3.1.
+        public var keepAwake: @Sendable (Bool) -> Void
 
         public init(configurationFile: ConfigurationFile, credentials: any CredentialStore, host: any VirtualMachineHost,
                     budget: MemoryBudget, machineID: String,
@@ -35,7 +37,8 @@ public actor HomerunAgent: AgentConnection {
                     log: @escaping @Sendable (String) -> Void = { _ in },
                     sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) },
                     imageBuild: ImageBuildSetup? = nil, eventSockets: (any EventSocketConnector)? = nil,
-                    caches: CacheStore? = nil) {
+                    caches: CacheStore? = nil, keepAwake: @escaping @Sendable (Bool) -> Void = { _ in }) {
+            self.keepAwake = keepAwake
             self.caches = caches
             self.imageBuild = imageBuild
             self.eventSockets = eventSockets
@@ -88,6 +91,8 @@ public actor HomerunAgent: AgentConnection {
     private var lastProblem: String?
     private var tokenExpiry: Date?
     private var pendingSignIn: PendingSignIn?
+    private var power = PowerState()
+    private var keepingAwake = false
 
     private struct PendingSignIn {
         var signIn: ServiceSignIn
@@ -129,6 +134,8 @@ public actor HomerunAgent: AgentConnection {
                               machineID: deps.machineID, sleep: deps.sleep, log: deps.log)
         self.pool = pool
         lastProblem = nil
+        await pool.setPaused(ServingPolicy.decide(power).pauseReason)
+        applyKeepAwake()
         deps.log("serving \(configuration.scope.targets.map(\.description).joined(separator: ", ")) via \(source == .token ? "token" : "Homerun service")")
         poolTask = Task { [weak self] in
             await pool.run()
@@ -137,6 +144,30 @@ public actor HomerunAgent: AgentConnection {
         if case let .service(url) = source { startEvents(service: url, configuration: configuration, pool: pool) }
         // An environment whose image was never built (the first run) gets one now.
         await startBuilds(configuration.environments.filter { $0.recipe != nil && !$0.hasImage })
+    }
+
+    // MARK: Power and heat (M3.1)
+
+    /// The Mac's power or thermal state changed, or it is about to sleep or just woke. Returns once
+    /// the pool has paused or resumed, so a sleep notification can wait for the routing variable
+    /// and heartbeat to say "away" before it lets the Mac sleep.
+    public func powerChanged(_ state: PowerState) async {
+        let before = ServingPolicy.decide(power)
+        power = state
+        let decision = ServingPolicy.decide(state)
+        if decision.pauseReason != before.pauseReason {
+            deps.log(decision.pauseReason.map { "power: \($0)" } ?? "power: taking jobs again")
+        }
+        await pool?.setPaused(decision.pauseReason)
+        applyKeepAwake()
+    }
+
+    /// Keeps the Mac awake while a pool serves and the power state allows it.
+    private func applyKeepAwake() {
+        let wanted = pool != nil && ServingPolicy.decide(power).keepAwake
+        guard wanted != keepingAwake else { return }
+        keepingAwake = wanted
+        deps.keepAwake(wanted)
     }
 
     public func stop(drain: Bool) async throws {
@@ -475,6 +506,7 @@ public actor HomerunAgent: AgentConnection {
     private func poolEnded() {
         poolTask = nil
         pool = nil
+        applyKeepAwake()
         if let events { Task { await events.stop() } }
         eventsTask?.cancel()
         events = nil

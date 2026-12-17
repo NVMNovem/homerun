@@ -26,6 +26,8 @@ let host = HelperProcessHost(paths: .init(helper: paths.helper, kernel: paths.ke
                                           vms: paths.vms, logs: paths.logs),
                              caches: caches,
                              cacheDirectory: { ((try? configurationFile.load()) ?? nil)?.cacheDirectory })
+// Battery, heat and sleep pause serving; AC power keeps the Mac awake while it serves (M3.1).
+let powerMonitor = PowerMonitor(log: log.write)
 let agent = HomerunAgent(.init(
     configurationFile: configurationFile,
     credentials: KeychainCredentialStore(),
@@ -39,7 +41,9 @@ let agent = HomerunAgent(.init(
                      kernel: paths.kernel, initfs: paths.initfs, store: paths.store),
         backend: MacImageBuildBackend(paths: paths, host: host, log: log.write)),
     eventSockets: URLSessionEventSocketConnector(),
-    caches: caches))
+    caches: caches,
+    keepAwake: { on in powerMonitor.setKeepAwake(on) }))
+powerMonitor.start { state in await agent.powerChanged(state) }
 
 let server = AgentXPCServer(agent: agent, log: log.write)
 server.resume()

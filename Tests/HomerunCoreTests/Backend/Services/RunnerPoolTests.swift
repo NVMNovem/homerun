@@ -185,6 +185,61 @@ import Testing
         #expect(await registry.values(of: "HOMERUN_HEARTBEAT").isEmpty)
     }
 
+    // MARK: Power and heat (pause)
+
+    @Test func pausingStopsIdleRunnersLetsTheBusyOneFinishAndSaysAway() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let pool = pool(Self.org, memory: 32, registry: registry, host: host, fallback: FallbackVariable(),
+                        heartbeat: HeartbeatVariable())
+        let task = Task { await pool.run() }
+        #expect(await eventually { await host.machines.count == 1 })
+        let busy = await host.machines[0]
+        busy.listen(); busy.runJob()
+        #expect(await eventually { await host.machines.count == 2 })
+        let idle = await host.machines[1]
+        idle.listen()
+        #expect(await eventually { await registry.variables == ["ubuntu-24.04", "homerun"] })
+
+        await pool.setPaused("On battery.")
+        #expect(await eventually { idle.stops >= 1 })
+        #expect(busy.stops == 0)
+        #expect(await registry.variables == ["ubuntu-24.04", "homerun", "ubuntu-24.04"])
+        #expect(Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == [])
+        #expect(await pool.status.paused == "On battery.")
+        // No new runner while paused, also when the busy one finishes.
+        busy.finish()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.running.isEmpty)
+        let beats = await registry.values(of: "HOMERUN_HEARTBEAT").count
+
+        await pool.setPaused(nil)
+        #expect(await eventually { await host.running.count == 1 })
+        #expect(await registry.values(of: "HOMERUN_HEARTBEAT").count == beats)   // not until one listens
+        await host.running[0].listen()
+        #expect(await eventually { await registry.variables.last == "homerun" })
+        #expect(await eventually { Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == ["linux"] })
+        task.cancel(); await task.value
+    }
+
+    @Test func pickedRepositoriesAnnounceServingOnceAPollWorksAndQueueNothingWhilePaused() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let repo = RunnerTarget.repository(owner: "vdk", name: "app")
+        let pool = pool(.repositories(["vdk/app"]), registry: registry, host: host, fallback: FallbackVariable(),
+                        heartbeat: HeartbeatVariable())
+        await pool.setPaused("The Mac is too hot.")
+        let task = Task { await pool.run() }
+        #expect(await eventually { await pool.status.serving })
+        await registry.setQueued([QueuedJob(id: 1, runID: 1, labels: ["self-hosted", "homerun"], target: repo)], at: repo)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await host.machines.isEmpty)
+        #expect(await registry.variables == ["ubuntu-24.04"])
+        await pool.setPaused(nil)
+        #expect(await eventually { await registry.variables == ["ubuntu-24.04", "homerun"] })
+        #expect(await eventually { await host.machines.count == 1 })
+        #expect(await eventually { Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == ["linux"] })
+        task.cancel(); await task.value
+    }
+
     // MARK: On demand (repositories)
 
     @Test func startsRunnersOnlyForQueuedJobsWhoseLabelsMatch() async {

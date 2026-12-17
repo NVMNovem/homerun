@@ -29,6 +29,10 @@ Requires an Apple silicon Mac on macOS 26.
   every 20 s) and starts a runner per matching job.
 - A **memory budget** (installed memory minus the larger of 6 GB and 25 %) decides how many jobs run
   at once. A 16 GB Mac runs one 8 GB job at a time.
+- **Power and heat.** On AC power the agent keeps the Mac from idle-sleeping while it serves. On
+  battery, before sleep (a closed lid) and when macOS reports serious heat it pauses: idle runners
+  are removed, running jobs finish, and the routing variable and heartbeat say the Mac is away. It
+  takes jobs again on its own when that passes.
 - **Public repositories are refused** by default, and a runner group that allows them stops serving.
 
 Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:

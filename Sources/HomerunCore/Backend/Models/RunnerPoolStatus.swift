@@ -49,6 +49,9 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     public var usedBytes: UInt64
     /// The latest reason serving is degraded, for a person. Nil when all is well.
     public var problem: String?
+    /// Why the pool takes no new jobs for now (battery, sleep, heat); running jobs finish. Nil: it
+    /// takes jobs.
+    public var paused: String?
     /// Warnings that do not stop serving (token expiring, fork PRs allowed, foreign runners).
     public var warnings: [String]
     /// Image builds since the agent started, the running one with its live steps.
@@ -65,7 +68,8 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     public init(serving: Bool = false, runners: [RunnerSnapshot] = [], budgetBytes: UInt64 = 0,
                 usedBytes: UInt64 = 0, problem: String? = nil, warnings: [String] = [],
                 builds: [ImageBuild] = [], kernelProgress: Double? = nil, recentJobs: [FinishedJob] = [],
-                caches: [String: UInt64] = [:]) {
+                caches: [String: UInt64] = [:], paused: String? = nil) {
+        self.paused = paused
         self.serving = serving
         self.runners = runners
         self.budgetBytes = budgetBytes
@@ -79,7 +83,7 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case serving, runners, budgetBytes, usedBytes, problem, warnings, builds, kernelProgress, recentJobs, caches
+        case serving, runners, budgetBytes, usedBytes, problem, warnings, builds, kernelProgress, recentJobs, caches, paused
     }
 
     /// Lenient about fields an older agent does not send yet, so the app can still show it.
@@ -95,6 +99,7 @@ public struct RunnerPoolStatus: Sendable, Equatable, Codable {
         kernelProgress = try c.decodeIfPresent(Double.self, forKey: .kernelProgress)
         recentJobs = try c.decodeIfPresent([FinishedJob].self, forKey: .recentJobs) ?? []
         caches = try c.decodeIfPresent([String: UInt64].self, forKey: .caches) ?? [:]
+        paused = try c.decodeIfPresent(String.self, forKey: .paused)
     }
 
     /// The build of `environment` that is queued or running, if any.
