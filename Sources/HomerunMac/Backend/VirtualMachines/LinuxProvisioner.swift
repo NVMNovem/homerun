@@ -37,7 +37,8 @@ public final class LinuxProvisioner: @unchecked Sendable {
         try fm.createDirectory(atPath: request.store, withIntermediateDirectories: true)
         let store = try ImageStore(path: URL(fileURLWithPath: request.store))
         let image = try await store.get(reference: request.baseImage, pull: true)
-        let platform = Platform(arch: "arm64", os: "linux")
+        // x64 (M3.5): an amd64 userland on the arm64 kernel, run through Rosetta (spike S5).
+        let platform = Platform(arch: request.arch == .x64 ? "amd64" : "arm64", os: "linux")
         let rootfs = try await EXT4Unpacker(blockSizeInBytes: request.fileSystemBytes)
             .unpack(image, for: platform, at: URL(fileURLWithPath: request.output))
         log("base image unpacked; starting the build VM")
@@ -45,7 +46,7 @@ public final class LinuxProvisioner: @unchecked Sendable {
         let vmm = VZVirtualMachineManager(
             kernel: Kernel(path: URL(fileURLWithPath: request.kernel), platform: .linuxArm),
             initialFilesystem: .block(format: "ext4", source: request.initfs, destination: "/", options: ["ro"]),
-            rosetta: false)
+            rosetta: request.arch == .x64)
         var network = try VmnetNetwork()
         let interface = try network.createInterface(request.name)
         let request = request

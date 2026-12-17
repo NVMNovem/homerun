@@ -35,6 +35,9 @@ Requires an Apple silicon Mac on macOS 26.
   takes jobs again on its own when that passes.
 - **Public repositories are refused** by default, and a runner group that allows them stops serving.
 
+- **X64 (amd64) environments** are opt-in: add one in Environments with architecture X64. Its
+  image holds the x64 runner and x86-64 toolchains, and its VMs run them through Rosetta, about 3 to
+  4 times slower. Its runners carry `X64` instead of `ARM64`; it is never the default.
 - **No Docker in jobs.** `container:`, `services:` and Docker actions fail at once with a message
   that says why (the VM's `docker` is a stub). Put the tools a job needs in an environment's packages
   or script instead, and start a database from a step (`sudo service postgresql start`).

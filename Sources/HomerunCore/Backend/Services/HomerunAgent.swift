@@ -448,6 +448,7 @@ public actor HomerunAgent: AgentConnection {
         let configuration = try? deps.configurationFile.load()
         if let configuration {
             facts.configurationProblem = ConfigurationFile.problem(in: configuration)
+            facts.needsRosetta = configuration.environments.contains { $0.arch == .x64 }
             facts.environments = Dictionary(configuration.environments.map {
                 ($0.name, $0.hasImage && FileManager.default.fileExists(atPath: $0.rootfs))
             }, uniquingKeysWith: { a, _ in a })

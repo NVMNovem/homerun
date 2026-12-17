@@ -237,7 +237,7 @@ public actor ImageBuilder {
             update(name, .downloading, "Finding the newest GitHub runner")
             let runnerVersion: String
             if let pinned = recipe.runnerVersion { runnerVersion = pinned } else { runnerVersion = try await backend.latestRunnerVersion() }
-            let downloads = ProvisionScript.downloads(for: recipe, runnerVersion: runnerVersion)
+            let downloads = ProvisionScript.downloads(for: recipe, runnerVersion: runnerVersion, arch: environment.arch)
             for item in downloads {
                 try Task.checkCancellation()
                 update(name, .downloading, item.title, progress: 0)
@@ -246,7 +246,7 @@ public actor ImageBuilder {
                 try fm.copyItem(at: paths.downloads.appendingPathComponent(item.fileName),
                                 to: share.appendingPathComponent(item.fileName))
             }
-            try write(ProvisionScript.render(recipe, runnerVersion: runnerVersion), to: share.appendingPathComponent(ProvisionScript.scriptName))
+            try write(ProvisionScript.render(recipe, runnerVersion: runnerVersion, arch: environment.arch), to: share.appendingPathComponent(ProvisionScript.scriptName))
             try write(ProvisionScript.entrypoint, to: share.appendingPathComponent(ProvisionScript.entrypointName))
             if !recipe.script.isEmpty {
                 try write(recipe.script, to: share.appendingPathComponent(ProvisionScript.customScriptName))
@@ -259,7 +259,8 @@ public actor ImageBuilder {
                 name: "homerun-build-\(name)", baseImage: recipe.baseImage, shareDirectory: share.path,
                 script: ProvisionScript.scriptName, output: output.path,
                 vmDirectory: work.appendingPathComponent("vm").path, kernel: paths.kernel.path,
-                initfs: paths.initfs.path, store: paths.store.path, cpus: Self.buildCPUs, memoryBytes: Self.buildMemory)
+                initfs: paths.initfs.path, store: paths.store.path, cpus: Self.buildCPUs, memoryBytes: Self.buildMemory,
+                arch: environment.arch)
             let code = try await backend.provision(request) { text in
                 logFile.write(Data(text.utf8))
                 buildLog.feed(text)
@@ -309,7 +310,7 @@ public actor ImageBuilder {
         for environment in environments {
             guard let recipe = environment.recipe else { continue }
             let runner = environment.built?.runnerVersion ?? recipe.runnerVersion ?? ""
-            keep.formUnion(ProvisionScript.downloads(for: recipe, runnerVersion: runner).map(\.fileName))
+            keep.formUnion(ProvisionScript.downloads(for: recipe, runnerVersion: runner, arch: environment.arch).map(\.fileName))
         }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: paths.downloads.path)) ?? []
         for file in files where !keep.contains(file) {

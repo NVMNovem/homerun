@@ -93,6 +93,12 @@ private struct EnvironmentSection: View {
                     .foregroundStyle(.secondary)
             }
             LabeledContent("Runs", value: "\(environment.os.label) \(environment.arch.label), \(environment.cpus) CPUs, \(gigabytes(environment.memoryBytes))")
+            if environment.arch == .x64 {
+                Text(EnvironmentDraft.x64Limits)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let built = environment.built {
                 LabeledContent("Image") {
                     Text("runner \(built.runnerVersion), \(gigabytes(built.allocatedBytes)) on disk, built \(built.builtAt.formatted(date: .abbreviated, time: .shortened))")
@@ -352,6 +358,16 @@ struct EnvironmentEditor: View {
                         Text("Jobs choose it with the label homerun-\(draft.name.isEmpty ? "<name>" : draft.name).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Picker("Architecture", selection: $draft.arch) {
+                            Text("ARM64 (native)").tag(RunnerArch.arm64)
+                            Text("X64 (Intel, through Rosetta)").tag(RunnerArch.x64)
+                        }
+                        if draft.arch == .x64 {
+                            Text(EnvironmentDraft.x64Limits)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 Section("Swift toolchains") {
