@@ -150,7 +150,32 @@ import Testing
         let stored = try #require(await agent.stored)
         #expect(stored.scope == .organization(name: "NVMNovem", runnerGroupID: 3))
         #expect(stored.fallbackVariable == FallbackVariable())
+        #expect(stored.heartbeatVariable == nil)
         #expect(await agent.started == 1)
+    }
+
+    @Test func checkWorkflowFailsOnAServicesJobForHomerun() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wf-\(UUID()).yml")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "jobs:\n  test:\n    runs-on: [self-hosted, homerun]\n    services:\n      db:\n        image: postgres\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        await #expect(throws: ExitCode.failure) { try await run(["check-workflow", file.path]) }
+        #expect(output.text.contains("test runs on Homerun but uses services:"))
+        try "jobs:\n  test:\n    runs-on: [self-hosted, homerun]\n".write(to: file, atomically: true, encoding: .utf8)
+        try await run(["check-workflow", file.path])
+        #expect(output.text.contains("No job that runs on Homerun needs Docker."))
+    }
+
+    @Test func setupWithHeartbeatTurnsItOnAndRouteShowsTheAction() async throws {
+        await agent.setFacts(SystemFacts(memoryBytes: 32 * .gibibyte, credential: .token))
+        try await run(["setup", "--repo", "vdk/app", "--image", "/img/default.ext4", "--heartbeat"])
+        #expect(try #require(await agent.stored).heartbeatVariable == HeartbeatVariable())
+        try await run(["route", "--os", "macos"])
+        #expect(output.text.contains("uses: NVMNovem/homerun-route@1"))
+        #expect(output.text.contains("heartbeat: ${{ vars.HOMERUN_HEARTBEAT }}"))
+        #expect(output.text.contains("os: macos"))
+        #expect(output.text.contains("--routing-variable"))
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["route", "--os", "windows"]) }
     }
 
     @Test func setupRefusesAMissingImageOrAVMThatDoesNotFit() async {

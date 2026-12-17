@@ -5,6 +5,10 @@ actor FakeRegistry: RunnerRegistry {
     private(set) var registered: [(target: RunnerTarget, name: String, labels: [String], allowPublic: Bool)] = []
     private(set) var removed: [Int] = []
     private(set) var variables: [String] = []
+    private(set) var variableWrites: [(target: RunnerTarget, name: String, value: String)] = []
+    var variableError: (any Error)?
+    func setVariableError(_ error: (any Error)?) { variableError = error }
+    func values(of name: String) -> [String] { variableWrites.filter { $0.name == name }.map(\.value) }
     var listed: [RunnerTarget: [RegisteredRunner]] = [:]
     var queued: [RunnerTarget: [QueuedJob]] = [:]
     var repositories: [String: RepositoryFacts] = [:]
@@ -30,7 +34,11 @@ actor FakeRegistry: RunnerRegistry {
     }
     func runners(at target: RunnerTarget) async throws -> [RegisteredRunner] { listed[target] ?? [] }
     func remove(at target: RunnerTarget, runnerID: Int) async throws { removed.append(runnerID) }
-    func setVariable(at target: RunnerTarget, name: String, value: String) async throws { variables.append(value) }
+    func setVariable(at target: RunnerTarget, name: String, value: String) async throws {
+        if let variableError { throw variableError }
+        variableWrites.append((target, name, value))
+        if name != HeartbeatVariable.defaultName { variables.append(value) }
+    }
     func repository(owner: String, name: String) async throws -> RepositoryFacts {
         repositories["\(owner)/\(name)".lowercased()] ?? RepositoryFacts(fullName: "\(owner)/\(name)", visibility: .private)
     }

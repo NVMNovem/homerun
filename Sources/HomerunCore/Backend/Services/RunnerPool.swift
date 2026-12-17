@@ -29,6 +29,7 @@ public actor RunnerPool {
     private let sleep: Sleep
     private let log: @Sendable (String) -> Void
     private let onStatus: @Sendable (RunnerPoolStatus) -> Void
+    private let freeDiskBytes: (@Sendable () -> UInt64)?
 
     private var live: [String: LiveRunner] = [:]
     /// Finished jobs, newest first.
@@ -43,6 +44,11 @@ public actor RunnerPool {
     private var serving = false
     private var draining = false
     private var variableSet = false
+    /// A runner listened once: the routing variable and the heartbeat say this Mac serves.
+    private var announced = false
+    private var heartbeatTask: Task<Void, Never>?
+    /// Why no new jobs are taken for now (power, heat; M3.1). Nil: take jobs.
+    private var pausedReason: String?
     private var problem: String?
     private var warnings: [String: String] = [:]
     private var changeWaiters: [CheckedContinuation<Void, Never>] = []
@@ -72,7 +78,9 @@ public actor RunnerPool {
                 budget: MemoryBudget, machineID: String,
                 sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
                 log: @escaping @Sendable (String) -> Void = { _ in },
-                onStatus: @escaping @Sendable (RunnerPoolStatus) -> Void = { _ in }) {
+                onStatus: @escaping @Sendable (RunnerPoolStatus) -> Void = { _ in },
+                freeDiskBytes: (@Sendable () -> UInt64)? = nil) {
+        self.freeDiskBytes = freeDiskBytes
         self.configuration = configuration
         self.registry = registry
         self.host = host
@@ -93,7 +101,8 @@ public actor RunnerPool {
                                details: $0.details, jobStartedAt: $0.jobStartedAt)
             },
             budgetBytes: budget.budgetBytes, usedBytes: committedBytes, problem: problem,
-            warnings: warnings.keys.sorted().compactMap { warnings[$0] }, recentJobs: recentJobs)
+            warnings: warnings.keys.sorted().compactMap { warnings[$0] }, recentJobs: recentJobs,
+            paused: pausedReason)
     }
 
     /// Takes new environment settings without a restart (a new image after a build, a new size,
@@ -142,7 +151,52 @@ public actor RunnerPool {
         guard serving else { return }
         log("draining: no new jobs; running jobs finish")
         stopIdle()
+        writeStoppedHeartbeat()
         publish()
+    }
+
+    /// Pauses (with a reason) or resumes taking new jobs, for power and heat (``ServingPolicy``).
+    /// Pausing stops idle runners, lets busy ones finish, and tells workflows the Mac is away: the
+    /// routing variable goes back to its fallback and the heartbeat says stopped. Resuming starts
+    /// runners again; the variable and heartbeat follow once one listens, as at the start.
+    public func setPaused(_ reason: String?) async {
+        guard reason != pausedReason else { return }
+        let was = pausedReason
+        pausedReason = reason
+        if let reason {
+            if was == nil {
+                log("paused: \(reason)")
+                if serving { stopIdle() }
+                await announceAway()
+            }
+        } else {
+            log("resumed: taking jobs again")
+        }
+        publish()
+    }
+
+    /// Workflows should stop sending jobs here: the routing variable back to its fallback, the
+    /// heartbeat stopped. The next listening runner announces serving again.
+    private func announceAway() async {
+        guard announced else { return }
+        announced = false
+        if let task = heartbeatTask {
+            heartbeatTask = nil
+            task.cancel()
+            await task.value
+            await writeStoppedHeartbeat(force: true).value
+        }
+        if variableSet, let variable = configuration.fallbackVariable {
+            variableSet = false
+            let registry = registry, targets = configuration.scope.targets, log = log
+            await Task.detached {
+                for target in targets {
+                    do { try await registry.setVariable(at: target, name: variable.name, value: variable.fallbackValue) } catch {
+                        log("could not set \(variable.name) at \(target): \(error)")
+                    }
+                }
+            }.value
+        }
     }
 
     private func stopIdle() {
@@ -187,6 +241,12 @@ public actor RunnerPool {
         // until each runner is removed.
         if draining && !Task.isCancelled { stopIdle() } else { supervisors.values.forEach { $0.cancel() } }
         while !live.isEmpty { await waitForChange(ignoringCancellation: true) }
+        if let task = heartbeatTask {
+            task.cancel()
+            await task.value
+            heartbeatTask = nil
+            await writeStoppedHeartbeat().value
+        }
         if variableSet, let variable = configuration.fallbackVariable {
             let targets = configuration.scope.targets
             let registry = registry
@@ -225,7 +285,7 @@ public actor RunnerPool {
             // environment whose first image is still building waits for it.
             while !Task.isCancelled && !draining {
                 guard let environment = configuration.environments.first(where: { $0.name == name }) else { return }
-                if environment.hasImage && !hasIdle(environment) && fits(environment) { break }
+                if pausedReason == nil && environment.hasImage && !hasIdle(environment) && fits(environment) { break }
                 await waitForChange()
             }
             if Task.isCancelled || draining { return }
@@ -260,6 +320,10 @@ public actor RunnerPool {
                 dispatchedJobs = dispatchedJobs.filter { stillQueued.contains($0.key) && live[$0.value] != nil }
                 failures = 0
                 clearProblem()
+                // Picked repositories start a runner only for a queued job, and a workflow that
+                // routes by the variable or heartbeat would never queue one here while they say
+                // "away". A working poll is what serving means here, once an image is ready.
+                if configuration.environments.contains(where: \.hasImage) { await announceServing() }
                 // With pushed events a poll only catches what an event missed.
                 try await sleep(.seconds(eventsConnected ? max(configuration.pollSeconds, Self.pollSecondsWithEvents)
                                                          : configuration.pollSeconds))
@@ -278,7 +342,7 @@ public actor RunnerPool {
     /// environment's runner would match it, or it does not fit the budget (the next poll or event
     /// tries again).
     private func dispatch(_ job: QueuedJob) async throws {
-        guard !draining, !dispatchedJobs.keys.contains(job.id), !dispatching.contains(job.id) else { return }
+        guard !draining, pausedReason == nil, !dispatchedJobs.keys.contains(job.id), !dispatching.contains(job.id) else { return }
         guard configuration.scope.targets.contains(job.target) else { return }
         guard let environment = LabelPolicy.environment(
             for: job, in: configuration.environments.filter(\.hasImage), extra: configuration.extraLabels) else { return }
@@ -328,6 +392,9 @@ public actor RunnerPool {
     @discardableResult
     private func launch(_ environment: RunnerEnvironment, at target: RunnerTarget,
                         committed: Bool, warm: Bool) async throws -> String {
+        if let free = freeDiskBytes?(), let refusal = DiskGate.refusalForJob(freeBytes: free) {
+            throw HomerunError.refused(refusal)
+        }
         try await checkGate(target)
         // Before registering: a runner registered for a VM that cannot start would look idle on
         // GitHub and be offered jobs it can never run.
@@ -492,13 +559,55 @@ public actor RunnerPool {
     }
 
     /// The variable flips to the serving value once a runner is actually listening, not when the
-    /// agent starts, so it never points at a Mac that cannot take the job.
+    /// agent starts, so it never points at a Mac that cannot take the job. The heartbeat starts
+    /// then too.
     private func announceServing() async {
-        guard !variableSet, let variable = configuration.fallbackVariable else { return }
+        guard !announced, !draining, pausedReason == nil else { return }
+        announced = true
+        startHeartbeat()
+        guard let variable = configuration.fallbackVariable else { return }
         variableSet = true
         for target in configuration.scope.targets {
             do { try await registry.setVariable(at: target, name: variable.name, value: variable.servingValue) } catch {
                 log("could not set \(variable.name) at \(target): \(error)")
+            }
+        }
+    }
+
+    // MARK: Heartbeat (token path, M3.7)
+
+    /// The operating systems served right now, for the heartbeat. Empty while draining.
+    private var servedSystems: [RunnerOS] {
+        guard serving, !draining, pausedReason == nil else { return [] }
+        return configuration.environments.filter(\.hasImage).map(\.os)
+    }
+
+    private func startHeartbeat() {
+        guard heartbeatTask == nil, let variable = configuration.heartbeatVariable else { return }
+        let writer = HeartbeatWriter(
+            variable: variable,
+            serving: { [weak self] in await self?.servedSystems ?? [] },
+            write: { [registry, targets = configuration.scope.targets] heartbeat in
+                for target in targets {
+                    try await registry.setVariable(at: target, name: variable.name, value: heartbeat.encoded)
+                }
+            },
+            sleep: sleep, log: log)
+        heartbeatTask = Task { await writer.run() }
+    }
+
+    /// Says at once that this Mac stopped, so workflows do not wait for the heartbeat to go stale.
+    /// Detached: a cancelled task's network calls fail at once.
+    @discardableResult
+    private func writeStoppedHeartbeat(force: Bool = false) -> Task<Void, Never> {
+        guard announced || force, let variable = configuration.heartbeatVariable else { return Task {} }
+        let registry = registry, targets = configuration.scope.targets, log = log
+        let value = Heartbeat.stopped(at: Date()).encoded
+        return Task.detached {
+            for target in targets {
+                do { try await registry.setVariable(at: target, name: variable.name, value: value) } catch {
+                    log("could not write \(variable.name) at \(target): \(error)")
+                }
             }
         }
     }

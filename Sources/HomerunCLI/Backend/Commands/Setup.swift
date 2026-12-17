@@ -26,6 +26,8 @@ struct Setup: AsyncParsableCommand {
     @Option(name: .customLong("label"), help: "Extra runner label. Repeat for more.") var labels: [String] = []
     @Flag(name: .customLong("routing-variable"), help: "Maintain the HOMERUN_RUNNER variable for `vars.HOMERUN_RUNNER || 'ubuntu-24.04'`.")
     var routingVariable = false
+    @Flag(help: "Write the HOMERUN_HEARTBEAT variable every minute for the NVMNovem/homerun-route action (token path; see `homerun route`).")
+    var heartbeat = false
 
     func validate() throws {
         switch (org, repos.isEmpty) {
@@ -62,7 +64,8 @@ struct Setup: AsyncParsableCommand {
         }
         let configuration = PoolConfiguration(
             scope: scope, environments: [environment], extraLabels: labels,
-            fallbackVariable: routingVariable ? FallbackVariable() : nil)
+            fallbackVariable: routingVariable ? FallbackVariable() : nil,
+            heartbeatVariable: heartbeat ? HeartbeatVariable() : nil)
         try await env.connection.setConfiguration(configuration)
 
         let labelsText = LabelPolicy.labels(for: environment, extra: labels).joined(separator: ", ")

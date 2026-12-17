@@ -29,11 +29,20 @@ Requires an Apple silicon Mac on macOS 26.
   every 20 s) and starts a runner per matching job.
 - A **memory budget** (installed memory minus the larger of 6 GB and 25 %) decides how many jobs run
   at once. A 16 GB Mac runs one 8 GB job at a time.
+- **Power and heat.** On AC power the agent keeps the Mac from idle-sleeping while it serves. On
+  battery, before sleep (a closed lid) and when macOS reports serious heat it pauses: idle runners
+  are removed, running jobs finish, and the routing variable and heartbeat say the Mac is away. It
+  takes jobs again on its own when that passes.
 - **Public repositories are refused** by default, and a runner group that allows them stops serving.
 
 - **X64 (amd64) environments** are opt-in: add one in Environments with architecture X64. Its
   image holds the x64 runner and x86-64 toolchains, and its VMs run them through Rosetta, about 3 to
   4 times slower. Its runners carry `X64` instead of `ARM64`; it is never the default.
+- **No Docker in jobs.** `container:`, `services:` and Docker actions fail at once with a message
+  that says why (the VM's `docker` is a stub). Put the tools a job needs in an environment's packages
+  or script instead, and start a database from a step (`sudo service postgresql start`).
+  `homerun check-workflow .github/workflows/*.yml` finds such jobs before you push. Container
+  runtimes (`docker.io`, `podman`, …) are refused as packages.
 
 Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:
 
@@ -42,6 +51,40 @@ jobs:
   build:
     runs-on: [self-hosted, homerun]
 ```
+
+### When the Mac is away
+
+A job that asks for Homerun waits while the Mac sleeps or is off. Two ways to send it to a
+GitHub-hosted runner instead (the GitHub screen shows both snippets, and so does `homerun route`):
+
+- **The heartbeat** (`homerun setup --heartbeat`). While it serves, the agent writes
+  `HOMERUN_HEARTBEAT` every minute (`{"at":…,"os":["linux"],"v":1}`), and writes a stopped one when
+  it stops. The [`NVMNovem/homerun-route`](https://github.com/NVMNovem/homerun-route) action reads
+  it in a small job on GitHub-hosted (about one billed minute per run) and answers Homerun's labels
+  while the heartbeat is under three minutes old, else `ubuntu-24.04` (`macos-15` for macOS jobs).
+  It needs nothing but the token, so it is the fallback for the token path.
+
+  ```yaml
+  jobs:
+    route:
+      runs-on: ubuntu-latest
+      outputs:
+        runs-on: ${{ steps.route.outputs.runs-on }}
+      steps:
+        - id: route
+          uses: NVMNovem/homerun-route@1
+          with:
+            heartbeat: ${{ vars.HOMERUN_HEARTBEAT }}
+    build:
+      needs: route
+      runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
+  ```
+
+- **The routing variable** (`homerun setup --routing-variable`): `runs-on: ${{ vars.HOMERUN_RUNNER
+  || 'ubuntu-24.04' }}`. No extra job. The agent sets it once a runner listens and resets it when
+  it stops; with the Homerun service, its watchdog also resets it when the Mac goes silent with jobs
+  waiting. With only a token nothing resets it after a crash or a lost network, so use the
+  heartbeat there.
 
 ### Build cache
 
@@ -87,7 +130,10 @@ notarized yet. `homerun --version` and Settings, About show which version, build
 Homerun downloads the Linux kernel (Kata Containers' guest kernel, checksummed) and builds each
 environment's image on the Mac: stock Ubuntu 24.04, the GitHub runner and the Swift toolchains you
 pick, plus your own packages and script, in a build VM. New jobs switch to a new image when it is
-ready; running jobs finish on the old one. To build from source instead:
+ready; running jobs finish on the old one. Once a day the agent checks for a newer GitHub runner and rebuilds the
+environments that follow the latest one; Environments says when a newer Swift patch release is out.
+Images nothing uses any more are deleted. Jobs do not start while less than 10 GB of disk is free
+(builds need 25 GB); the app says why. To build from source instead:
 `Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
 
 ## Layout

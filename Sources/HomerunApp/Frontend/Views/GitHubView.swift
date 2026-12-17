@@ -38,8 +38,9 @@ struct GitHubView: View {
                     .id(model.configuration?.scope)
             }
 
-            if let scope = model.configuration?.scope {
-                SmokeTestSection(scope: scope)
+            if let configuration = model.configuration {
+                RoutingSection(configuration: configuration)
+                SmokeTestSection(scope: configuration.scope)
             }
         }
         .formStyle(.grouped)

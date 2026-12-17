@@ -26,6 +26,8 @@ public actor HomerunAgent: AgentConnection {
         public var eventSockets: (any EventSocketConnector)?
         /// Build caches, for their sizes and clearing them. Nil: this agent has none.
         public var caches: CacheStore?
+        /// Holds off idle sleep (true) or lets the Mac sleep again (false). M3.1.
+        public var keepAwake: @Sendable (Bool) -> Void
 
         public init(configurationFile: ConfigurationFile, credentials: any CredentialStore, host: any VirtualMachineHost,
                     budget: MemoryBudget, machineID: String,
@@ -35,7 +37,8 @@ public actor HomerunAgent: AgentConnection {
                     log: @escaping @Sendable (String) -> Void = { _ in },
                     sleep: @escaping RunnerPool.Sleep = { try await Task.sleep(for: $0) },
                     imageBuild: ImageBuildSetup? = nil, eventSockets: (any EventSocketConnector)? = nil,
-                    caches: CacheStore? = nil) {
+                    caches: CacheStore? = nil, keepAwake: @escaping @Sendable (Bool) -> Void = { _ in }) {
+            self.keepAwake = keepAwake
             self.caches = caches
             self.imageBuild = imageBuild
             self.eventSockets = eventSockets
@@ -88,6 +91,9 @@ public actor HomerunAgent: AgentConnection {
     private var lastProblem: String?
     private var tokenExpiry: Date?
     private var pendingSignIn: PendingSignIn?
+    private var power = PowerState()
+    private var runnerUpdateTask: Task<Void, Never>?
+    private var keepingAwake = false
 
     private struct PendingSignIn {
         var signIn: ServiceSignIn
@@ -125,18 +131,47 @@ public actor HomerunAgent: AgentConnection {
         if let problem = ConfigurationFile.problem(in: configuration) { throw fail("Invalid configuration: \(problem)") }
         let source: RunnerSource, registry: any RunnerRegistry
         do { (source, registry) = try currentRegistry() } catch { throw fail("\(error)") }
+        let facts = deps.facts
         let pool = RunnerPool(configuration: configuration, registry: registry, host: deps.host, budget: deps.budget,
-                              machineID: deps.machineID, sleep: deps.sleep, log: deps.log)
+                              machineID: deps.machineID, sleep: deps.sleep, log: deps.log,
+                              freeDiskBytes: { facts().freeDiskBytes })
         self.pool = pool
         lastProblem = nil
+        await pool.setPaused(ServingPolicy.decide(power).pauseReason)
+        applyKeepAwake()
         deps.log("serving \(configuration.scope.targets.map(\.description).joined(separator: ", ")) via \(source == .token ? "token" : "Homerun service")")
         poolTask = Task { [weak self] in
             await pool.run()
             await self?.poolEnded()
         }
         if case let .service(url) = source { startEvents(service: url, configuration: configuration, pool: pool) }
+        startRunnerUpdateChecks()
         // An environment whose image was never built (the first run) gets one now.
         await startBuilds(configuration.environments.filter { $0.recipe != nil && !$0.hasImage })
+    }
+
+    // MARK: Power and heat (M3.1)
+
+    /// The Mac's power or thermal state changed, or it is about to sleep or just woke. Returns once
+    /// the pool has paused or resumed, so a sleep notification can wait for the routing variable
+    /// and heartbeat to say "away" before it lets the Mac sleep.
+    public func powerChanged(_ state: PowerState) async {
+        let before = ServingPolicy.decide(power)
+        power = state
+        let decision = ServingPolicy.decide(state)
+        if decision.pauseReason != before.pauseReason {
+            deps.log(decision.pauseReason.map { "power: \($0)" } ?? "power: taking jobs again")
+        }
+        await pool?.setPaused(decision.pauseReason)
+        applyKeepAwake()
+    }
+
+    /// Keeps the Mac awake while a pool serves and the power state allows it.
+    private func applyKeepAwake() {
+        let wanted = pool != nil && ServingPolicy.decide(power).keepAwake
+        guard wanted != keepingAwake else { return }
+        keepingAwake = wanted
+        deps.keepAwake(wanted)
     }
 
     public func stop(drain: Bool) async throws {
@@ -204,6 +239,41 @@ public actor HomerunAgent: AgentConnection {
     public func installKernel() async throws {
         guard let builder = imageBuilder() else { throw HomerunError.refused("This agent cannot download the kernel.") }
         try await builder.installKernel()
+    }
+
+    // MARK: Runner updates (M3.3)
+
+    /// Rebuilds every environment that follows the latest GitHub runner when a newer one is out.
+    /// Returns the environments it started building.
+    @discardableResult
+    public func checkRunnerUpdates() async -> [String] {
+        guard let backend = deps.imageBuild?.backend,
+              let environments = try? deps.configurationFile.load()?.environments else { return [] }
+        let latest: String
+        do { latest = try await backend.latestRunnerVersion() } catch {
+            deps.log("could not check for a newer GitHub runner: \(error)")
+            return []
+        }
+        let outdated = RunnerUpdate.outdated(environments, latest: latest)
+        guard !outdated.isEmpty else { return [] }
+        deps.log("GitHub runner \(latest) is out: rebuilding \(outdated.joined(separator: ", "))")
+        await startBuilds(environments.filter { outdated.contains($0.name) })
+        return outdated
+    }
+
+    /// Checks once soon after the first start, then daily, for as long as the agent runs.
+    private func startRunnerUpdateChecks() {
+        guard runnerUpdateTask == nil, deps.imageBuild != nil else { return }
+        let sleep = deps.sleep
+        runnerUpdateTask = Task { [weak self] in
+            var delay = RunnerUpdate.firstCheckSeconds
+            while !Task.isCancelled {
+                do { try await sleep(.seconds(delay)) } catch { return }
+                guard let self else { return }
+                await self.checkRunnerUpdates()
+                delay = RunnerUpdate.checkIntervalSeconds
+            }
+        }
     }
 
     private func startBuilds(_ environments: [RunnerEnvironment]) async {
@@ -476,6 +546,7 @@ public actor HomerunAgent: AgentConnection {
     private func poolEnded() {
         poolTask = nil
         pool = nil
+        applyKeepAwake()
         if let events { Task { await events.stop() } }
         eventsTask?.cancel()
         events = nil

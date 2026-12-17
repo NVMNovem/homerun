@@ -16,7 +16,9 @@ import Testing
         var downloaded: [String] = []
         var sharedFiles: [String] = []
 
-        func latestRunnerVersion() async throws -> String { "2.340.0" }
+        var latestRunner = "2.340.0"
+        func setLatestRunner(_ version: String) { lock.withLock { latestRunner = version } }
+        func latestRunnerVersion() async throws -> String { lock.withLock { latestRunner } }
         func download(_ item: ProvisionDownload, into directory: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
             lock.withLock { downloaded.append(item.fileName) }
             progress(1)
