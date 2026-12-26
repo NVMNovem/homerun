@@ -43,9 +43,11 @@ public struct HelperProcessHost: VirtualMachineHost {
 
     public func prepare(_ environment: RunnerEnvironment) async throws {
         let fm = FileManager.default
-        for (what, path) in [("the VM helper", paths.helper.path), ("the Linux kernel", paths.kernel.path),
-                             ("the init filesystem", paths.initfs.path), ("the \(environment.name) image", environment.rootfs)]
-        where !fm.fileExists(atPath: path) {
+        var needed = [("the VM helper", paths.helper.path), ("the \(environment.name) image", environment.rootfs)]
+        if environment.os == .linux {
+            needed += [("the Linux kernel", paths.kernel.path), ("the init filesystem", paths.initfs.path)]
+        }
+        for (what, path) in needed where !fm.fileExists(atPath: path) {
             throw HomerunError.host("\(what) is missing at \(path)")
         }
     }
@@ -56,7 +58,7 @@ public struct HelperProcessHost: VirtualMachineHost {
         try fm.createDirectory(at: paths.vms, withIntermediateDirectories: true)
         try fm.createDirectory(at: paths.logs, withIntermediateDirectories: true)
         let request = HelperRequest(
-            name: name, rootfs: environment.rootfs, vmDirectory: paths.vms.appendingPathComponent(name).path,
+            name: name, os: environment.os, rootfs: environment.rootfs, vmDirectory: paths.vms.appendingPathComponent(name).path,
             kernel: paths.kernel.path, initfs: paths.initfs.path, cpus: environment.cpus,
             memoryBytes: environment.memoryBytes, rosetta: environment.arch == .x64,
             cache: caches?.request(for: environment, vm: name, configured: cacheDirectory()))
@@ -153,21 +155,27 @@ public struct HelperProcessHost: VirtualMachineHost {
 }
 
 /// A process's exit code, waited for by any number of tasks.
-final class ExitBox: @unchecked Sendable {
+public final class ExitBox: @unchecked Sendable {
     private let lock = NSLock()
     private var code: Int32?
     private var waiters: [CheckedContinuation<Int32, Never>] = []
 
-    func set(_ value: Int32) {
+    public init() {}
+
+    /// The first value stays.
+    public func set(_ value: Int32) {
         let pending: [CheckedContinuation<Int32, Never>] = lock.withLock {
-            code = value
+            code = code ?? value
             defer { waiters = [] }
             return waiters
         }
         pending.forEach { $0.resume(returning: value) }
     }
 
-    func wait() async -> Int32 {
+    /// Nil while nothing was set.
+    public var value: Int32? { lock.withLock { code } }
+
+    public func wait() async -> Int32 {
         await withCheckedContinuation { continuation in
             lock.lock()
             if let code { lock.unlock(); continuation.resume(returning: code) } else {

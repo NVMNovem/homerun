@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Homerun.app: the app (HomerunApp, window and menu bar), the CLI, the agent and the VM
-# helper in Contents/MacOS, the app icon (Resources/AppIcon/Homerun.icon, made in Icon Composer) in
+# Builds Homerun.app: the app (HomerunApp, window and menu bar), the CLI, the agent, the VM
+# helper and the macOS guest agent in Contents/MacOS, the app icon (Resources/AppIcon/Homerun.icon, made in Icon Composer) in
 # Contents/Resources, the launch agent plist in Contents/Library/LaunchAgents, hardened runtime, and
 # the virtualization entitlement on homerun-vm only (spike S7).
 #
@@ -27,7 +27,7 @@ BIN="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Library/LaunchAgents" "$OUT/Contents/Resources"
-cp "$BIN/HomerunApp" "$BIN/homerun" "$BIN/homerund" "$BIN/homerun-vm" "$OUT/Contents/MacOS/"
+cp "$BIN/HomerunApp" "$BIN/homerun" "$BIN/homerund" "$BIN/homerun-vm" "$BIN/homerun-guest" "$OUT/Contents/MacOS/"
 cp Resources/LaunchAgents/com.novem.homerun.agent.plist "$OUT/Contents/Library/LaunchAgents/"
 # The Icon Composer icon compiles to Assets.car (light, dark and tinted layers) plus Homerun.icns for
 # places that still read a flat icon. There is no Xcode project, so actool runs here. Colors.xcassets
@@ -62,6 +62,7 @@ PLIST
 
 sign() { codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$@"; }
 sign --entitlements Resources/Entitlements/homerun-vm.entitlements "$OUT/Contents/MacOS/homerun-vm"
+sign "$OUT/Contents/MacOS/homerun-guest"
 sign "$OUT/Contents/MacOS/homerund"
 sign "$OUT/Contents/MacOS/homerun"
 sign "$OUT/Contents/MacOS/HomerunApp"

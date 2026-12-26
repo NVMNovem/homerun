@@ -179,7 +179,7 @@ public enum ProvisionScript {
     /// message instead of a bare "docker: not found" (M3.4).
     public static let dockerShim = #"""
         #!/bin/sh
-        msg="Homerun runs every job in its own Linux VM without Docker, so jobs with container: or services: and Docker actions do not run here. Install what the job needs in a Homerun environment (packages or your script, under Environments) and use plain run: steps, or run this job on a GitHub-hosted runner."
+        msg="Homerun runs every job in its own VM without Docker, so jobs with container: or services: and Docker actions do not run here. Install what the job needs in a Homerun environment (packages or your script, under Environments) and use plain run: steps, or run this job on a GitHub-hosted runner."
         echo "::error title=Docker is not available on Homerun::$msg"
         echo "Homerun: $msg" >&2
         exit 1

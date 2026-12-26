@@ -45,6 +45,8 @@ targets += [
         "HomerunCore", "HomerunMac",
         .product(name: "ContainerizationOS", package: "containerization"),
     ]),
+    // Runs inside macOS VMs: takes one job over vsock and runs the runner. Copied into the image.
+    .executableTarget(name: "homerun-guest", dependencies: ["HomerunCore"]),
     // The command line tool. Talks to homerund over XPC.
     .executableTarget(name: "homerun", dependencies: [
         "HomerunCLI", "HomerunMac",
