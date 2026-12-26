@@ -290,7 +290,7 @@ public actor HomerunAgent: AgentConnection {
         let made = ImageBuilder(
             paths: setup.paths, backend: setup.backend,
             hooks: .init(
-                reserve: { [weak self] bytes in await self?.reserveForBuild(bytes) ?? false },
+                reserve: { [weak self] bytes, os in await self?.reserveForBuild(bytes, os: os) ?? false },
                 release: { [weak self] in await self?.releaseBuildReservation() },
                 finished: { [weak self] name, rootfs, built in
                     guard let self else { throw CancellationError() }
@@ -302,8 +302,8 @@ public actor HomerunAgent: AgentConnection {
         return made
     }
 
-    private func reserveForBuild(_ bytes: UInt64) async -> Bool {
-        if let pool { return await pool.reserve(bytes) }
+    private func reserveForBuild(_ bytes: UInt64, os: RunnerOS) async -> Bool {
+        if let pool { return await pool.reserve(bytes, os: os) }
         return deps.budget.fits(bytes, alreadyUsed: 0)
     }
 

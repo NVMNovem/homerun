@@ -128,3 +128,7 @@ let gib = UInt64.gibibyte
 func environment(_ name: String = "default", memory: UInt64 = 8 * .gibibyte, isDefault: Bool = true) -> RunnerEnvironment {
     RunnerEnvironment(name: name, rootfs: "/images/\(name).ext4", cpus: 4, memoryBytes: memory, isDefault: isDefault)
 }
+
+func macEnvironment(_ name: String = "macos", memory: UInt64 = 8 * .gibibyte) -> RunnerEnvironment {
+    RunnerEnvironment(name: name, os: .macOS, rootfs: "/images/\(name).macvm", cpus: 4, memoryBytes: memory, isDefault: false)
+}
