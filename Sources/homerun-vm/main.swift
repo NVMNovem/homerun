@@ -3,6 +3,8 @@
 //
 // `homerun-vm provision`: builds one environment image instead. stdin: a ProvisionRequest as JSON.
 // stdout: the setup script's output. SIGTERM stops the build VM; the unfinished image is deleted.
+// `homerun-vm macos-latest` prints the newest macOS Apple offers for VMs as JSON, `homerun-vm
+// macos-install` installs one from a MacInstallRequest on stdin.
 //
 // stdin, line 1: HelperRequest as JSON. Line 2: the JIT config. Then stdin stays open; when it
 // closes (homerund died), the VM is stopped. SIGTERM: the runner gets SIGTERM; a second SIGTERM,
@@ -16,30 +18,60 @@ import HomerunMac
 
 func note(_ s: String) { FileHandle.standardError.write(Data("[homerun-vm] \(s)\n".utf8)) }
 
-if CommandLine.arguments.dropFirst().first == "provision" {
-    guard let line = readLine(strippingNewline: true),
-          let request = try? JSONDecoder().decode(ProvisionRequest.self, from: Data(line.utf8)) else {
-        note("no valid provision request on stdin")
+let verb = CommandLine.arguments.dropFirst().first
+
+/// Reads the one-line JSON request of a build verb.
+func readRequest<Request: Decodable>(_ type: Request.Type) -> Request {
+    guard let line = readLine(strippingNewline: true), let request = try? JSONDecoder().decode(type, from: Data(line.utf8)) else {
+        note("no valid request on stdin")
         exit(65)
     }
-    let provisioner = LinuxProvisioner(request: request, log: note)
+    return request
+}
+
+/// Calls `stop` at every SIGTERM or SIGINT.
+func onStopSignal(_ stop: @escaping @Sendable () async -> Void) {
     let stops = AsyncSignalHandler.create(notify: [SIGINT, SIGTERM])
     Task.detached {
         for await _ in stops.signals {
             note("stopping the build")
-            await provisioner.stop()
+            await stop()
         }
-    }
-    do {
-        exit(try await provisioner.run())
-    } catch {
-        note("\(error)")
-        exit(70)
     }
 }
 
-guard CommandLine.arguments.dropFirst().first == "run" else {
-    note("usage: homerun-vm run | provision   (started by homerund; reads its request from stdin)")
+do {
+    switch verb {
+    case "provision":
+        let request = readRequest(ProvisionRequest.self)
+        switch request.os {
+        case .linux:
+            let provisioner = LinuxProvisioner(request: request, log: note)
+            onStopSignal { await provisioner.stop() }
+            exit(try await provisioner.run())
+        case .macOS:
+            let provisioner = MacProvisioner(request: request, log: note)
+            onStopSignal { await provisioner.stop() }
+            exit(try await provisioner.run())
+        }
+    case "macos-latest":
+        let latest = try JSONEncoder().encode(try await MacInstaller.latest())
+        FileHandle.standardOutput.write(latest + Data("\n".utf8))
+        exit(0)
+    case "macos-install":
+        let installer = MacInstaller(request: readRequest(MacInstallRequest.self))
+        onStopSignal { installer.stop() }
+        try await installer.run()
+        exit(0)
+    default: break
+    }
+} catch {
+    note("\(error)")
+    exit(70)
+}
+
+guard verb == "run" else {
+    note("usage: homerun-vm run | provision | macos-latest | macos-install   (started by homerund; reads its request from stdin)")
     exit(64)
 }
 guard let requestLine = readLine(strippingNewline: true),

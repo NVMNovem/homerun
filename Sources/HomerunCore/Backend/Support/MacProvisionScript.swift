@@ -197,8 +197,6 @@ public enum MacProvisionScript {
             step clean up
             as_runner brew cleanup --prune=all || true
             rm -f /tmp/homebrew-install.sh /tmp/homerun-custom.sh
-            # Only the build used SSH; from the next start on it is off.
-            launchctl disable system/com.openssh.sshd
             sync
             step done
 

@@ -1,6 +1,7 @@
 import AppKit
 import HomerunCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The environments jobs run in: toolchains, default, runner version, size, build date, label and
 /// running jobs, with background builds (progress, steps, live log) and an editor.
@@ -62,7 +63,9 @@ private struct EnvironmentSection: View {
 
     var body: some View {
         Section {
-            if let recipe = environment.recipe {
+            if let recipe = environment.recipe, let mac = recipe.macOS {
+                MacRecipeRows(recipe: mac, script: recipe.script)
+            } else if let recipe = environment.recipe {
                 LabeledContent("Swift") {
                     Text(recipe.swiftVersions.isEmpty ? "None"
                          : recipe.swiftVersions.map { $0 == recipe.effectiveDefaultSwift ? "\($0) (default)" : $0 }.joined(separator: ", "))
@@ -101,7 +104,7 @@ private struct EnvironmentSection: View {
             }
             if let built = environment.built {
                 LabeledContent("Image") {
-                    Text("runner \(built.runnerVersion), \(gigabytes(built.allocatedBytes)) on disk, built \(built.builtAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text("\(built.macOSVersion.map { "macOS \($0), " } ?? "")runner \(built.runnerVersion), \(gigabytes(built.allocatedBytes)) on disk, built \(built.builtAt.formatted(date: .abbreviated, time: .shortened))")
                 }
             }
             LabeledContent("Jobs running", value: "\(running)")
@@ -160,6 +163,19 @@ private struct EnvironmentSection: View {
 
     private var running: Int {
         model.status?.runners.filter { $0.environment == environment.name && $0.state == .busy }.count ?? 0
+    }
+}
+
+/// What a macOS environment's image has.
+private struct MacRecipeRows: View {
+    let recipe: MacRecipe
+    let script: String
+
+    var body: some View {
+        LabeledContent("Tools", value: recipe.xcode.map(MacRecipe.xcodeName) ?? "Command Line Tools")
+        if !recipe.simulators.isEmpty { LabeledContent("Simulators", value: recipe.simulators.joined(separator: ", ")) }
+        if !recipe.homebrewPackages.isEmpty { LabeledContent("Homebrew packages", value: recipe.homebrewPackages.joined(separator: " ")) }
+        if !script.isEmpty { LabeledContent("Your script", value: "\(script.split(separator: "\n").count) line(s)") }
     }
 }
 
@@ -237,7 +253,7 @@ struct BuildProgressView: View {
             if let detail = build.detail {
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if build.phase == .downloading, let progress = build.progress {
+            if build.phase == .downloading || build.phase == .installing, let progress = build.progress {
                 ProgressView(value: progress)
             }
             if !build.changes.isEmpty && !build.phase.isFinished {
@@ -258,6 +274,7 @@ struct BuildProgressView: View {
         switch build.phase {
         case .waitingForMemory: "Waiting to build"
         case .downloading: "Downloading"
+        case .installing: "Installing macOS"
         case .building: "Building the image"
         case .succeeded: "Built"
         case .failed: "Build failed"
@@ -269,6 +286,7 @@ struct BuildProgressView: View {
         switch build.phase {
         case .waitingForMemory: "hourglass"
         case .downloading: "arrow.down.circle"
+        case .installing: "internaldrive"
         case .building: "hammer"
         case .succeeded: "checkmark.circle.fill"
         case .failed: "xmark.octagon.fill"
@@ -346,7 +364,8 @@ struct EnvironmentEditor: View {
     }
 
     private var problem: String? {
-        draft.problem(existing: draft.isNew ? (model.configuration?.environments ?? []) : [], budget: model.budget)
+        if draft.os == .macOS, let problem = MacRecipe.hostProblem(macOSMajorVersion: model.localFacts.macOSMajorVersion) { return problem }
+        return draft.problem(existing: draft.isNew ? (model.configuration?.environments ?? []) : [], budget: model.budget)
     }
 
     var body: some View {
@@ -354,13 +373,24 @@ struct EnvironmentEditor: View {
             Form {
                 if draft.isNew {
                     Section {
-                        TextField("Name", text: $draft.name, prompt: Text("swift-next"))
+                        Picker("Runs", selection: $draft.os) {
+                            Text("Linux").tag(RunnerOS.linux)
+                            Text("macOS").tag(RunnerOS.macOS)
+                        }
+                        TextField("Name", text: $draft.name, prompt: Text(draft.os == .macOS ? "macos" : "swift-next"))
                         Text("Jobs choose it with the label homerun-\(draft.name.isEmpty ? "<name>" : draft.name).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Picker("Architecture", selection: $draft.arch) {
-                            Text("ARM64 (native)").tag(RunnerArch.arm64)
-                            Text("X64 (Intel, through Rosetta)").tag(RunnerArch.x64)
+                        if draft.os == .linux {
+                            Picker("Architecture", selection: $draft.arch) {
+                                Text("ARM64 (native)").tag(RunnerArch.arm64)
+                                Text("X64 (Intel, through Rosetta)").tag(RunnerArch.x64)
+                            }
+                        } else {
+                            Text(EnvironmentDraft.macLimits)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         if draft.arch == .x64 {
                             Text(EnvironmentDraft.x64Limits)
@@ -370,27 +400,14 @@ struct EnvironmentEditor: View {
                         }
                     }
                 }
-                Section("Swift toolchains") {
-                    ForEach(versions, id: \.self) { version in
-                        Toggle(isOn: Binding(
-                            get: { draft.swiftVersions.contains(version) },
-                            set: { on in if on { draft.swiftVersions.insert(version) } else { draft.swiftVersions.remove(version) } })) {
-                            Text("Swift \(version)")
-                        }
-                    }
-                    if draft.swiftVersions.count > 1 {
-                        Picker("On PATH", selection: $draft.defaultSwift) {
-                            Text("The newest").tag(String?.none)
-                            ForEach(draft.swiftVersions.sorted { SwiftVersion.isOrderedBefore($1, $0) }, id: \.self) { Text($0).tag(String?.some($0)) }
-                        }
-                    }
-                    Text("Each toolchain is in /opt/swift/<version>; the one on PATH is /opt/swift/bin. Node and Python come later.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                if draft.os == .macOS { MacToolsSection(draft: $draft) } else { swiftSection }
                 Section("Your steps") {
-                    TextField("Extra Ubuntu packages", text: $draft.packages, prompt: Text("libssl-dev protobuf-compiler"))
-                    Text("A script run as root at the end of the build (bash, stops at the first error):")
+                    if draft.os == .macOS {
+                        TextField("Homebrew packages", text: $draft.packages, prompt: Text("swiftlint xcbeautify"))
+                    } else {
+                        TextField("Extra Ubuntu packages", text: $draft.packages, prompt: Text("libssl-dev protobuf-compiler"))
+                    }
+                    Text("A script run \(draft.os == .macOS ? "as the runner user, who has sudo," : "as root") at the end of the build (bash, stops at the first error):")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextEditor(text: $draft.script)
@@ -427,6 +444,34 @@ struct EnvironmentEditor: View {
             .padding()
         }
         .frame(width: 520, height: 640)
+        .onChange(of: draft.os) { _, os in
+            draft.packages = ""
+            if os == .macOS {
+                draft.arch = .arm64
+                if draft.name.isEmpty { draft.name = "macos" }
+            }
+        }
+    }
+
+    private var swiftSection: some View {
+        Section("Swift toolchains") {
+            ForEach(versions, id: \.self) { version in
+                Toggle(isOn: Binding(
+                    get: { draft.swiftVersions.contains(version) },
+                    set: { on in if on { draft.swiftVersions.insert(version) } else { draft.swiftVersions.remove(version) } })) {
+                    Text("Swift \(version)")
+                }
+            }
+            if draft.swiftVersions.count > 1 {
+                Picker("On PATH", selection: $draft.defaultSwift) {
+                    Text("The newest").tag(String?.none)
+                    ForEach(draft.swiftVersions.sorted { SwiftVersion.isOrderedBefore($1, $0) }, id: \.self) { Text($0).tag(String?.some($0)) }
+                }
+            }
+            Text("Each toolchain is in /opt/swift/<version>; the one on PATH is /opt/swift/bin. Node and Python come later.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     /// Offered versions: swift.org's list plus whatever the recipe already has.
@@ -439,5 +484,43 @@ struct EnvironmentEditor: View {
     private var changes: [String] {
         guard !draft.isNew else { return [] }
         return draft.recipe.changes(from: existing?.built?.recipe)
+    }
+}
+
+/// The macOS part of the editor: Xcode, simulators and the macOS version.
+private struct MacToolsSection: View {
+    @Binding var draft: EnvironmentDraft
+    @State private var choosing = false
+
+    var body: some View {
+        Section("Tools") {
+            LabeledContent("Xcode") {
+                Text(draft.xcode.map(MacRecipe.xcodeName) ?? "None, only the Command Line Tools")
+                Button(draft.xcode == nil ? "Choose…" : "Change…") { choosing = true }
+                if draft.xcode != nil { Button("Remove") { draft.xcode = nil } }
+            }
+            HStack {
+                Text("Download the .xip from Apple with your Apple Account and choose it here.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Link("Xcode downloads", destination: URL(string: "https://developer.apple.com/download/all/?q=Xcode")!)
+                    .font(.caption)
+            }
+            if draft.xcode != nil {
+                ForEach(MacRecipe.simulatorPlatforms, id: \.self) { platform in
+                    Toggle("\(platform) simulator", isOn: Binding(
+                        get: { draft.simulators.contains(platform) },
+                        set: { on in if on { draft.simulators.insert(platform) } else { draft.simulators.remove(platform) } }))
+                }
+            }
+            TextField("At least macOS", text: $draft.minimumMacOS, prompt: Text("the one already on this Mac"))
+            Text("Fill in a version, like 27.1, to build on a newer macOS; that downloads about 25 GB again. While building, macOS may ask whether Homerun may find devices on your local network. Allow it: that is how Homerun reaches the new VM.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "xip") ?? .data]) { result in
+            if case let .success(url) = result { draft.xcode = url.path }
+        }
     }
 }

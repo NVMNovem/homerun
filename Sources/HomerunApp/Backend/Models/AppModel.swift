@@ -257,6 +257,11 @@ final class AppModel {
             if let problem = draft.problem(existing: draft.isNew ? configuration.environments : [], budget: budget) {
                 throw AppError(problem)
             }
+            var draft = draft
+            if draft.os == .macOS, let xcode = draft.xcode {
+                let folder = paths.xcode
+                draft.xcode = try await Task.detached { try XcodeArchive.adopt(xcode, into: folder) }.value
+            }
             try await connection.setConfiguration(draft.apply(to: configuration))
         }
     }

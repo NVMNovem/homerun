@@ -85,6 +85,6 @@ public struct ScopeDraft: Sendable, Equatable {
     public static let safetyText = """
         Homerun only serves private repositories. Runner groups that allow public repositories are \
         refused, because anyone could run code on this Mac through a pull request. Every job runs in \
-        a fresh Linux VM that is thrown away afterwards.
+        a fresh VM that is thrown away afterwards.
         """
 }
