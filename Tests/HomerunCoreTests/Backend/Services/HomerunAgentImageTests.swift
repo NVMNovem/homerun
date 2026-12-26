@@ -61,6 +61,26 @@ import Testing
         #expect(try await a.configuration()?.environments[1].built?.runnerVersion == "2.330.0")
     }
 
+    @Test func leftoversOfAnInterruptedBuildAndOfMacOSAreRemoved() async throws {
+        let fm = FileManager.default
+        let build = dir.appendingPathComponent("builds/macos/big"), base = dir.appendingPathComponent("images/macos-27.0-26A1.macbase")
+        let download = dir.appendingPathComponent("downloads/macos-27.0-26A1.ipsw.partial")
+        for folder in [build, base, download] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let a = agent()
+        var configuration = PoolConfiguration(scope: .organization(name: "o", runnerGroupID: 3), environments: [])
+        let mac = RunnerEnvironment(name: "macos", os: .macOS, rootfs: "/elsewhere.macvm", isDefault: false)
+        configuration.environments = [RunnerEnvironment(name: "default", rootfs: "/elsewhere.ext4"), mac]
+        try await a.setConfiguration(configuration)
+        try await a.start()
+        #expect(!fm.fileExists(atPath: build.path))
+        #expect(fm.fileExists(atPath: base.path) && fm.fileExists(atPath: download.path))
+        // Without a macOS environment, macOS itself goes too.
+        configuration.environments.removeLast()
+        try await a.setConfiguration(configuration)
+        #expect(!fm.fileExists(atPath: base.path) && !fm.fileExists(atPath: download.path))
+        try await a.stop(drain: false)
+    }
+
     @Test func aNewImageStartsWithAnEmptyCache() async throws {
         let store = CacheStore(defaultDirectory: dir.appendingPathComponent("caches"))
         let a = agent(caches: store)

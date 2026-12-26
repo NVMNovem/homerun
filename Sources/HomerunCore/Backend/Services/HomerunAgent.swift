@@ -146,6 +146,7 @@ public actor HomerunAgent: AgentConnection {
         }
         if case let .service(url) = source { startEvents(service: url, configuration: configuration, pool: pool) }
         startRunnerUpdateChecks()
+        _ = imageBuilder()   // cleans up after an interrupted build
         // An environment whose image was never built (the first run) gets one now.
         await startBuilds(configuration.environments.filter { $0.recipe != nil && !$0.hasImage })
     }
@@ -286,6 +287,9 @@ public actor HomerunAgent: AgentConnection {
     private func imageBuilder() -> ImageBuilder? {
         if let builder { return builder }
         guard let setup = deps.imageBuild else { return nil }
+        // Nothing builds yet, so whatever is here is from an agent that died during a build. A macOS
+        // build can leave tens of GB.
+        try? FileManager.default.removeItem(at: setup.paths.builds)
         let facts = deps.facts
         let made = ImageBuilder(
             paths: setup.paths, backend: setup.backend,
