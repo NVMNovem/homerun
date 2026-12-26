@@ -49,4 +49,20 @@ import Testing
         #expect(LabelPolicy.environment(for: plain, in: envs)?.name == "default")
         #expect(LabelPolicy.environment(for: other, in: envs) == nil)
     }
+
+    @Test func macRunnersNeverCarryTheLinuxLabel() throws {
+        let mac = LabelPolicy.labels(for: macEnvironment("xcode"), extra: ["Homerun", "gpu"])
+        #expect(mac == ["self-hosted", "macOS", "ARM64", "homerun-macos", "homerun-xcode", "gpu"])
+        #expect(LabelPolicy.labels(for: macEnvironment()) == ["self-hosted", "macOS", "ARM64", "homerun-macos"])
+        #expect(!LabelPolicy.labels(for: environment(), extra: ["homerun-macos"]).contains("homerun-macos"))
+        try LabelPolicy.validate(mac, os: .macOS, arch: .arm64)
+        #expect(throws: HomerunError.self) {
+            try LabelPolicy.validate(["self-hosted", "macOS", "ARM64", "homerun"], os: .macOS, arch: .arm64)
+        }
+        // The Linux workflows people have keep going to Linux.
+        #expect(!LabelPolicy.matches(job: ["self-hosted", "homerun"], runner: mac))
+        #expect(!LabelPolicy.matches(job: ["homerun"], runner: mac))
+        #expect(LabelPolicy.matches(job: ["homerun-macos"], runner: mac))
+        #expect(LabelPolicy.matches(job: ["self-hosted", "macOS"], runner: mac))
+    }
 }

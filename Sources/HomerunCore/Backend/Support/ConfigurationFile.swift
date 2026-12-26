@@ -42,6 +42,19 @@ public struct ConfigurationFile: Sendable {
         if let bad = configuration.environments.first(where: { !Self.isEnvironmentName($0.name) }) {
             return "\(bad.name) is not an environment name (lowercase letters, digits and dashes)"
         }
+        // Every macOS runner carries homerun-macos, so no Linux environment may have it as its label.
+        if configuration.environments.contains(where: { $0.os == .linux && $0.label == LabelPolicy.macProduct }) {
+            return "the name macos is for a macOS environment"
+        }
+        if configuration.environments.contains(where: { $0.os == .macOS && $0.isDefault }) {
+            return "a macOS environment cannot be the default; jobs pick it with \(LabelPolicy.macProduct) or its own label"
+        }
+        if configuration.environments.contains(where: { $0.os == .macOS && $0.arch != .arm64 }) {
+            return "macOS environments are ARM64 only"
+        }
+        if let problem = MacVirtualMachineLimit.problem(environments: configuration.environments, scope: configuration.scope) {
+            return problem
+        }
         if let bad = configuration.environments.first(where: { $0.recipe?.problem != nil }) {
             return "\(bad.name): \(bad.recipe!.problem!)"
         }

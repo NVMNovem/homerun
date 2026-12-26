@@ -38,7 +38,7 @@ import Testing
         let other = RoutePolicy.route(heartbeat: beat(10, [.linux]), os: .macOS, now: now)
         #expect(other.reason == .otherOS && other.runsOn == #""macos-15""#)
         let mac = RoutePolicy.route(heartbeat: beat(10, [.linux, .macOS]), os: .macOS, now: now)
-        #expect(mac.onHomerun && mac.runsOn == #"["self-hosted","homerun","macOS"]"#)
+        #expect(mac.onHomerun && mac.runsOn == #"["self-hosted","homerun-macos","macOS"]"#)
     }
 
     @Test func customLabelsAndFallback() {

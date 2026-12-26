@@ -44,7 +44,8 @@ Requires an Apple silicon Mac on macOS 26.
   `homerun check-workflow .github/workflows/*.yml` finds such jobs before you push. Container
   runtimes (`docker.io`, `podman`, …) are refused as packages.
 
-Runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`:
+Linux runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`. macOS runners carry
+`homerun-macos` instead of `homerun`, so a job that asks for `[self-hosted, homerun]` always gets Linux:
 
 ```yaml
 jobs:

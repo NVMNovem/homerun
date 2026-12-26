@@ -13,7 +13,9 @@ the source tree as `<Module>Tests`.
 - **One job per VM**, never reused. Never touch a busy runner; if busy state cannot be read, assume busy.
 - **Private repositories only** unless the person overrides one with a typed confirmation. Runner
   groups that allow public repositories are refused.
-- **Every registration** goes through `LabelPolicy` (self-hosted, OS, arch, homerun).
+- **Every registration** goes through `LabelPolicy` (self-hosted, OS, arch, and homerun; macOS runners carry
+  homerun-macos instead of homerun, or GitHub would give them jobs meant for Linux).
+- **At most two macOS VMs** at once, idle runners and image builds included (`MacVirtualMachineLimit`).
 - **Only homerund** registers runners or starts VMs; the CLI and app ask it over XPC.
 - **Cleanup runs detached** from the cancelled task, or its network calls fail and runners leak.
 - **HomerunCore and HomerunCLI stay Foundation-only** (plus ArgumentParser), so their tests run on Linux.

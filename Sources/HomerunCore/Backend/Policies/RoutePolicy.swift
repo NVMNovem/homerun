@@ -24,7 +24,7 @@ public enum RoutePolicy {
     }
 
     /// Labels a job routed to Homerun asks for.
-    public static func defaultLabels(os: RunnerOS) -> [String] { ["self-hosted", "homerun", os.label] }
+    public static func defaultLabels(os: RunnerOS) -> [String] { ["self-hosted", LabelPolicy.product(for: os), os.label] }
 
     /// The GitHub-hosted runner a job falls back to.
     public static func defaultFallback(os: RunnerOS) -> String { os == .linux ? "ubuntu-24.04" : "macos-15" }

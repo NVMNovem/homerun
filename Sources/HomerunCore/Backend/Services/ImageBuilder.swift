@@ -31,15 +31,16 @@ public actor ImageBuilder {
     }
 
     public struct Hooks: Sendable {
-        /// Reserves memory for the build VM next to running jobs. False: not now, ask again later.
-        public var reserve: @Sendable (UInt64) async -> Bool
+        /// Reserves memory (and for macOS a VM slot) for the build VM next to running jobs. False:
+        /// not now, ask again later, or release to give up.
+        public var reserve: @Sendable (UInt64, RunnerOS) async -> Bool
         public var release: @Sendable () async -> Void
         /// A build succeeded: switch the environment to `rootfs`. Returns the environments as now
         /// configured, so unused downloads can be removed.
         public var finished: @Sendable (_ environment: String, _ rootfs: String, _ built: BuiltImage) async throws -> [RunnerEnvironment]
         public var freeDiskBytes: @Sendable () -> UInt64
 
-        public init(reserve: @escaping @Sendable (UInt64) async -> Bool, release: @escaping @Sendable () async -> Void,
+        public init(reserve: @escaping @Sendable (UInt64, RunnerOS) async -> Bool, release: @escaping @Sendable () async -> Void,
                     finished: @escaping @Sendable (String, String, BuiltImage) async throws -> [RunnerEnvironment],
                     freeDiskBytes: @escaping @Sendable () -> UInt64) {
             self.reserve = reserve
@@ -208,11 +209,14 @@ public actor ImageBuilder {
         // Memory: on a 16 GB Mac a job and a build do not fit together, so the build waits.
         var reserved = false
         while !Task.isCancelled {
-            if await hooks.reserve(Self.buildMemory) { reserved = true; break }
+            if await hooks.reserve(Self.buildMemory, environment.os) { reserved = true; break }
             update(name, .waitingForMemory, "Waiting for running jobs to finish")
             do { try await sleep(.seconds(10)) } catch { break }
         }
-        guard reserved else { return finish(name, .cancelled, "Cancelled") }
+        guard reserved else {
+            await hooks.release()
+            return finish(name, .cancelled, "Cancelled")
+        }
 
         let work = paths.builds.appendingPathComponent(name)
         let output = paths.images.appendingPathComponent("\(name)-\(Self.stamp(now())).ext4")

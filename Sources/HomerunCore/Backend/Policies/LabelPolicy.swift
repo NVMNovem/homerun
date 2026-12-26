@@ -4,17 +4,28 @@ import Foundation
 /// with: GitHub adds neither `self-hosted` nor the OS nor the architecture, and a
 /// `runs-on: [self-hosted, …]` job queues forever for a runner that lacks them.
 public enum LabelPolicy {
-    /// The label every Homerun runner carries, so `runs-on: [self-hosted, homerun]` finds one.
+    /// The label every Linux runner carries, so `runs-on: [self-hosted, homerun]` finds one.
     public static let product = "homerun"
+    /// The label every macOS runner carries instead. GitHub hands a job to any runner that has all
+    /// its labels, so a macOS runner with `homerun` would be given the Linux jobs that ask for just
+    /// `[self-hosted, homerun]`.
+    public static let macProduct = "homerun-macos"
 
-    /// Labels for a runner of `environment`: `self-hosted`, OS, arch, `homerun`, the environment's
-    /// label, then `extra` without duplicates (compared case-insensitively, as GitHub does).
+    /// Homerun's own label for runners of `os`.
+    public static func product(for os: RunnerOS) -> String { os == .linux ? product : macProduct }
+
+    /// Labels for a runner of `environment`: `self-hosted`, OS, arch, `homerun` (`homerun-macos` on
+    /// macOS), the environment's label, then `extra` without duplicates (compared
+    /// case-insensitively, as GitHub does). An extra label never gives a runner the other OS's
+    /// product label.
     public static func labels(for environment: RunnerEnvironment, extra: [String] = []) -> [String] {
-        normalize(required(os: environment.os, arch: environment.arch) + [environment.label] + extra)
+        let other = product(for: environment.os == .linux ? .macOS : .linux)
+        return normalize(required(os: environment.os, arch: environment.arch) + [environment.label] + extra)
+            .filter { $0.lowercased() != other }
     }
 
     public static func required(os: RunnerOS, arch: RunnerArch) -> [String] {
-        ["self-hosted", os.label, arch.label, product]
+        ["self-hosted", os.label, arch.label, product(for: os)]
     }
 
     /// Trims, drops empty labels and case-insensitive duplicates, keeps the first spelling and order.
@@ -40,12 +51,12 @@ public enum LabelPolicy {
     }
 
     /// Whether a runner with `runnerLabels` can take a job that asked for `jobLabels`: every label
-    /// the job names must be on the runner. A job must ask for `self-hosted` or for `homerun`
-    /// (`runs-on: ${{ vars.HOMERUN_RUNNER }}` gives just `homerun`); anything else is for
-    /// GitHub-hosted runners and never matches.
+    /// the job names must be on the runner. A job must ask for `self-hosted`, `homerun`
+    /// (`runs-on: ${{ vars.HOMERUN_RUNNER }}` gives just that) or `homerun-macos`; anything else is
+    /// for GitHub-hosted runners and never matches.
     public static func matches(job jobLabels: [String], runner runnerLabels: [String]) -> Bool {
         let job = Set(jobLabels.map { $0.lowercased() })
-        guard job.contains("self-hosted") || job.contains(product) else { return false }
+        guard job.contains("self-hosted") || job.contains(product) || job.contains(macProduct) else { return false }
         return job.isSubset(of: Set(runnerLabels.map { $0.lowercased() }))
     }
 

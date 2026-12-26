@@ -13,6 +13,9 @@ import Foundation
 /// A new runner starts only if it fits in the budget next to the committed ones. When a warm runner
 /// turns busy, idle runners that no longer fit are drained; that is safe because they are idle.
 ///
+/// **macOS VMs.** At most two exist at once, idle ones and an image build included
+/// (``MacVirtualMachineLimit``), next to the same memory budget Linux jobs use.
+///
 /// **Never touch a busy runner.** Idle runners are recycled after
 /// ``PoolConfiguration/idleRecycleSeconds``; if GitHub cannot be asked, the runner counts as busy.
 ///
@@ -54,6 +57,12 @@ public actor RunnerPool {
     private var changeWaiters: [CheckedContinuation<Void, Never>] = []
     /// Memory held for an image build VM; counts like a busy runner.
     private var reservedBytes: UInt64 = 0
+    /// An image build has, or waits for, one of the macOS VM slots; no runner takes it meanwhile.
+    private var buildWantsMacSlot = false
+    /// macOS runners being registered: they have a slot before they are in `live`.
+    private var launchingMacs = 0
+    /// Per environment, how many warm runners in a row ended before they ever listened.
+    private var failedStarts: [String: Int] = [:]
 
     private struct LiveRunner {
         var runner: JITRunner
@@ -67,6 +76,9 @@ public actor RunnerPool {
         var job: String?
         var details: JobDetails?
         var jobStartedAt: Date?
+        /// We asked it to stop, so its exit says nothing about whether it works.
+        var stopRequested = false
+        var listened = false
     }
 
     /// - Parameters:
@@ -114,16 +126,25 @@ public actor RunnerPool {
             let now = environments.first { $0.name == entry.environment.name }
             guard now != entry.environment else { continue }
             log("\(entry.runner.name): its environment changed, replacing it")
-            live[entry.runner.name]?.state = .stopping
-            if let machine = entry.machine { Task { await machine.stop() } }
+            stop(entry)
         }
         publish()
     }
 
     /// Holds `bytes` of the memory budget for an image build if it fits next to running jobs.
-    /// Idle runners that then no longer fit are stopped. False: try again later.
-    public func reserve(_ bytes: UInt64) -> Bool {
+    /// A macOS build also needs a macOS VM slot; an idle macOS runner gives up its own.
+    /// Idle runners that then no longer fit are stopped. False: try again later, or call
+    /// ``releaseReservation()`` to give up.
+    public func reserve(_ bytes: UInt64, os: RunnerOS = .linux) -> Bool {
         guard budget.fits(bytes, alreadyUsed: committedBytes) else { return false }
+        if os == .macOS {
+            // From here no runner takes a slot that comes free, so the next try finds it.
+            buildWantsMacSlot = true
+            guard MacVirtualMachineLimit.allows(.macOS, running: runningMacs) else {
+                stopOneIdleMac()
+                return false
+            }
+        }
         reservedBytes += bytes
         drainIdleThatNoLongerFit()
         publish()
@@ -132,6 +153,7 @@ public actor RunnerPool {
 
     public func releaseReservation() {
         reservedBytes = 0
+        buildWantsMacSlot = false
         publish()
     }
 
@@ -201,9 +223,25 @@ public actor RunnerPool {
 
     private func stopIdle() {
         for entry in live.values where entry.state == .starting || entry.state == .waiting {
-            live[entry.runner.name]?.state = .stopping
-            if let machine = entry.machine { Task { await machine.stop() } }
+            stop(entry)
         }
+    }
+
+    /// Stops an idle or starting runner's VM. Its supervisor removes the runner.
+    private func stop(_ entry: LiveRunner) {
+        live[entry.runner.name]?.state = .stopping
+        live[entry.runner.name]?.stopRequested = true
+        if let machine = entry.machine { Task { await machine.stop() } }
+    }
+
+    private func stopOneIdleMac() {
+        let macs = live.values.filter { $0.environment.os == .macOS }
+        // One that is already stopping will free its slot.
+        guard !macs.contains(where: { $0.state == .stopping }),
+              let idle = macs.filter({ !$0.committed && $0.machine != nil }).max(by: { $0.startedAt < $1.startedAt }) else { return }
+        log("\(idle.runner.name): idle, making room for a macOS image build")
+        stop(idle)
+        publish()
     }
 
     /// Reconciles, then serves until the surrounding task is cancelled or ``drain()`` finishes. Then stops every VM,
@@ -280,7 +318,9 @@ public actor RunnerPool {
     private func keepWarm(_ name: String) async {
         guard case let .organization(org, _) = configuration.scope else { return }
         var failures = 0
+        var backedOffStarts = 0
         while !Task.isCancelled && !draining {
+            if failedStarts[name] == nil { backedOffStarts = 0 }
             // One idle runner per environment, and only while a busy one would still fit. An
             // environment whose first image is still building waits for it.
             while !Task.isCancelled && !draining {
@@ -289,12 +329,19 @@ public actor RunnerPool {
                 await waitForChange()
             }
             if Task.isCancelled || draining { return }
+            // The last VM ended before its runner was ready. Starting the next one at once would
+            // register and remove runners in a tight loop.
+            if let count = failedStarts[name], count > backedOffStarts {
+                backedOffStarts = count
+                await backOff(after: count, HomerunError.host("The last \(name) VM stopped before its runner was ready; `homerun logs` with its name says why"))
+                continue
+            }
             // Read again at launch: the image may have changed while waiting.
             guard let environment = configuration.environments.first(where: { $0.name == name }) else { return }
             do {
                 try await launch(environment, at: .organization(org), committed: false, warm: true)
                 failures = 0
-                clearProblem()
+                if failedStarts[name] == nil { clearProblem() }
             } catch {
                 guard !Task.isCancelled else { return }
                 failures += 1
@@ -323,7 +370,9 @@ public actor RunnerPool {
                 // Picked repositories start a runner only for a queued job, and a workflow that
                 // routes by the variable or heartbeat would never queue one here while they say
                 // "away". A working poll is what serving means here, once an image is ready.
-                if configuration.environments.contains(where: \.hasImage) { await announceServing() }
+                if configuration.environments.contains(where: \.hasImage) {
+                    await announceServing(linux: configuration.environments.contains { $0.hasImage && $0.os == .linux })
+                }
                 // With pushed events a poll only catches what an event missed.
                 try await sleep(.seconds(eventsConnected ? max(configuration.pollSeconds, Self.pollSecondsWithEvents)
                                                          : configuration.pollSeconds))
@@ -392,6 +441,10 @@ public actor RunnerPool {
     @discardableResult
     private func launch(_ environment: RunnerEnvironment, at target: RunnerTarget,
                         committed: Bool, warm: Bool) async throws -> String {
+        // Taken before the first suspension, so two launches cannot both see the last macOS slot.
+        var holdsMacSlot = environment.os == .macOS
+        if holdsMacSlot { launchingMacs += 1 }
+        defer { if holdsMacSlot { launchingMacs -= 1 } }
         if let free = freeDiskBytes?(), let refusal = DiskGate.refusalForJob(freeBytes: free) {
             throw HomerunError.refused(refusal)
         }
@@ -407,6 +460,7 @@ public actor RunnerPool {
             allowPublicRepository: hasPublicOverride(target))
         live[name] = LiveRunner(runner: runner, environment: environment, machine: nil, state: .starting,
                                 committed: committed, warm: warm, startedAt: Date())
+        if holdsMacSlot { launchingMacs -= 1; holdsMacSlot = false }   // `live` counts it now
         publish()
 
         let machine: any RunningMachine
@@ -445,6 +499,9 @@ public actor RunnerPool {
             Task { await machine.stop() }
         }
 
+        if warm, let entry = live[name], !entry.listened, !entry.stopRequested, !Task.isCancelled {
+            failedStarts[entry.environment.name, default: 0] += 1
+        }
         live[name]?.state = .stopping
         publish()
         // Detached: when the agent stops, this task is cancelled, and a cancelled task's network
@@ -464,9 +521,14 @@ public actor RunnerPool {
         guard live[name] != nil else { return }
         switch event {
         case .listening:
+            live[name]?.listened = true
             if live[name]?.state == .starting { live[name]?.state = .waiting }
-            await announceServing()
+            if let environment = live[name]?.environment {
+                if failedStarts.removeValue(forKey: environment.name) != nil { clearProblem() }
+                await announceServing(linux: environment.os == .linux)
+            }
         case let .jobStarted(job):
+            live[name]?.listened = true
             live[name]?.state = .busy
             live[name]?.committed = true
             live[name]?.job = job.isEmpty ? nil : job
@@ -497,10 +559,9 @@ public actor RunnerPool {
         for runner in idle.reversed() {   // oldest first keeps its place
             if budget.fits(runner.environment.memoryBytes, alreadyUsed: used) {
                 used += runner.environment.memoryBytes
-            } else if let machine = runner.machine {
+            } else if runner.machine != nil {
                 log("\(runner.runner.name): idle and no longer fits the memory budget, draining")
-                live[runner.runner.name]?.state = .stopping
-                Task { await machine.stop() }
+                stop(runner)
             }
         }
     }
@@ -514,6 +575,7 @@ public actor RunnerPool {
                 .map { $0?.busy ?? false } ?? true
             if !busy, live[name]?.state == .waiting {
                 log("\(name): idle for \(configuration.idleRecycleSeconds) s, replacing")
+                live[name]?.stopRequested = true
                 await entry.machine?.stop()
                 return
             }
@@ -550,8 +612,15 @@ public actor RunnerPool {
         live.values.filter(\.committed).reduce(reservedBytes) { $0 + $1.environment.memoryBytes }
     }
 
+    /// The memory budget has room, and for a macOS VM a slot is free.
     private func fits(_ environment: RunnerEnvironment) -> Bool {
         budget.fits(environment.memoryBytes, alreadyUsed: committedBytes)
+            && MacVirtualMachineLimit.allows(environment.os, running: runningMacs + (buildWantsMacSlot ? 1 : 0))
+    }
+
+    /// macOS VMs of runners: idle, busy, still starting or not gone yet.
+    private var runningMacs: Int {
+        launchingMacs + live.values.filter { $0.environment.os == .macOS }.count
     }
 
     private func hasIdle(_ environment: RunnerEnvironment) -> Bool {
@@ -560,12 +629,15 @@ public actor RunnerPool {
 
     /// The variable flips to the serving value once a runner is actually listening, not when the
     /// agent starts, so it never points at a Mac that cannot take the job. The heartbeat starts
-    /// then too.
-    private func announceServing() async {
-        guard !announced, !draining, pausedReason == nil else { return }
-        announced = true
-        startHeartbeat()
-        guard let variable = configuration.fallbackVariable else { return }
+    /// then too. The variable sends jobs to `homerun`, which only Linux runners carry, so a macOS
+    /// runner starts just the heartbeat.
+    private func announceServing(linux: Bool) async {
+        guard !draining, pausedReason == nil else { return }
+        if !announced {
+            announced = true
+            startHeartbeat()
+        }
+        guard linux, !variableSet, let variable = configuration.fallbackVariable else { return }
         variableSet = true
         for target in configuration.scope.targets {
             do { try await registry.setVariable(at: target, name: variable.name, value: variable.servingValue) } catch {

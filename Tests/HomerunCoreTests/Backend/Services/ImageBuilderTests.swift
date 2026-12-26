@@ -64,7 +64,7 @@ import Testing
             kernel: dir.appendingPathComponent("kernel/vmlinux"), initfs: dir.appendingPathComponent("initfs.ext4"),
             store: dir.appendingPathComponent("store"))
         return ImageBuilder(paths: paths, backend: backend, hooks: .init(
-            reserve: { _ in calls.reserve() },
+            reserve: { _, _ in calls.reserve() },
             release: { calls.lock.withLock { calls.released += 1 } },
             finished: { name, rootfs, built in
                 calls.lock.withLock { calls.finished.append((name, rootfs, built)) }
