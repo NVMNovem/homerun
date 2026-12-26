@@ -4,6 +4,12 @@ import Foundation
 /// so a running job never needs the golden file again. Still, each environment keeps its previous
 /// image one build longer: a VM that is starting right now may be cloning it.
 public enum ImageRetention {
+    /// Folder name ending of a macOS image; Linux images are `.ext4` files.
+    public static let macExtension = "macvm"
+
+    /// Is this file name an image that belongs to one environment.
+    public static func isImage(_ name: String) -> Bool { name.hasSuffix(".ext4") || name.hasSuffix(".\(macExtension)") }
+
     /// - Parameters:
     ///   - files: the images in Homerun's own images directory (paths).
     ///   - environments: the configured environments.

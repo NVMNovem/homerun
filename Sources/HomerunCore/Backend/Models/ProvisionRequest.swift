@@ -4,8 +4,12 @@ import Foundation
 /// unpacks `baseImage` into `output`, boots it with `shareDirectory` at `/provision` (read-only),
 /// runs `/provision/<script>` as root, and keeps `output` only if the script exits 0. Its stdout is
 /// the script's output.
+///
+/// For macOS, `baseImage` is a ``MacBaseImage`` folder and `output` the new VM folder; the share is
+/// mounted at ``MacProvisionScript/share``.
 public struct ProvisionRequest: Sendable, Equatable, Codable {
     public var name: String
+    public var os: RunnerOS
     public var baseImage: String
     public var shareDirectory: String
     public var script: String
@@ -23,12 +27,13 @@ public struct ProvisionRequest: Sendable, Equatable, Codable {
     /// x64: the base image is unpacked for linux/amd64 and the VM runs it through Rosetta (M3.5).
     public var arch: RunnerArch
 
-    public init(name: String, baseImage: String, shareDirectory: String, script: String, output: String,
+    public init(name: String, os: RunnerOS = .linux, baseImage: String, shareDirectory: String, script: String, output: String,
                 vmDirectory: String, kernel: String, initfs: String, store: String, cpus: Int = 4,
                 memoryBytes: UInt64 = 4 * .gibibyte, fileSystemBytes: UInt64 = 64 * .gibibyte,
                 arch: RunnerArch = .arm64) {
         self.arch = arch
         self.name = name
+        self.os = os
         self.baseImage = baseImage
         self.shareDirectory = shareDirectory
         self.script = script

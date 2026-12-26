@@ -6,6 +6,8 @@ public struct ImageBuild: Sendable, Equatable, Codable, Identifiable {
         /// Waiting until running jobs leave room for the build VM.
         case waitingForMemory
         case downloading
+        /// Installing macOS from its download (macOS environments, once per macOS version).
+        case installing
         case building
         case succeeded
         case failed
@@ -19,7 +21,7 @@ public struct ImageBuild: Sendable, Equatable, Codable, Identifiable {
     public var phase: Phase
     /// What is happening, or why it failed, for a person.
     public var detail: String?
-    /// 0...1 while downloading.
+    /// 0...1 while downloading or installing.
     public var progress: Double?
     public var steps: [BuildStep]
     public var changes: [String]

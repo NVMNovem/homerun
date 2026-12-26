@@ -39,6 +39,7 @@ public enum ProvisionScript {
     /// toolchains; its VM runs them through Rosetta.
     public static func downloads(for recipe: EnvironmentRecipe, runnerVersion: String,
                                  arch: RunnerArch = .arm64) -> [ProvisionDownload] {
+        if recipe.macOS != nil { return MacProvisionScript.downloads(runnerVersion: runnerVersion) }
         let runner = runnerTarball(runnerVersion, arch: arch)
         var list = [ProvisionDownload(
             fileName: runner,
@@ -62,6 +63,7 @@ public enum ProvisionScript {
 
     /// The step names the script prints, in order, before the build starts.
     public static func stepNames(for recipe: EnvironmentRecipe) -> [String] {
+        if let mac = recipe.macOS { return MacProvisionScript.stepNames(for: mac, script: recipe.script) }
         var steps = ["apt packages", "runner user and actions/runner"]
         steps += recipe.swiftVersions.map { "Swift \($0)" }
         if let swift = recipe.effectiveDefaultSwift { steps.append("default Swift \(swift)") }

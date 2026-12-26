@@ -43,7 +43,7 @@ import Testing
 
     @Test func everyCommandParses() throws {
         for args in [["status"], ["status", "--json"], ["start"], ["stop"], ["stop", "--now"], ["doctor"],
-                     ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["token", "set"],
+                     ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["environments", "add-macos"], ["token", "set"],
                      ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"], ["agent", "reset"]] {
             _ = try HomerunCommand.parseAsRoot(args)
         }
@@ -265,5 +265,23 @@ extension HomerunCommandTests {
         await #expect(throws: ExitCode.failure) { try await command.run() }
         #expect(output.text.contains("FAIL  Agent"))
         #expect(output.text.contains("FAIL  Kernel"))
+    }
+
+    @Test func addsAMacEnvironmentNextToTheDefault() async throws {
+        let base = PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [RunnerEnvironment(name: "default", rootfs: "/i")])
+        await agent.setStored(base)
+        await agent.setFacts(SystemFacts(macOSMajorVersion: 26))
+        await #expect(throws: (any Error).self) { try await run(["environments", "add-macos"]) }
+        await agent.setFacts(SystemFacts(macOSMajorVersion: 27))
+        await #expect(throws: (any Error).self) { try await run(["environments", "add-macos", "--simulator", "iOS"]) }
+        await #expect(throws: (any Error).self) { try await run(["environments", "add-macos", "--xcode", "/nowhere/Xcode_26.2.xip"]) }
+        #expect(await agent.stored == base)
+
+        try await run(["environments", "add-macos", "--brew", "swiftlint", "--memory-gb", "8"])
+        let added = try #require(await agent.stored?.environments.last)
+        #expect(added.name == "macos" && added.os == .macOS && !added.isDefault)
+        #expect(added.recipe?.macOS == MacRecipe(homebrewPackages: ["swiftlint"]))
+        #expect(output.text.contains("runs-on: [self-hosted, homerun-macos]"))
+        await #expect(throws: (any Error).self) { try await run(["environments", "add-macos"]) }
     }
 }

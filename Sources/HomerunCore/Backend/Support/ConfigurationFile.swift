@@ -52,6 +52,9 @@ public struct ConfigurationFile: Sendable {
         if configuration.environments.contains(where: { $0.os == .macOS && $0.arch != .arm64 }) {
             return "macOS environments are ARM64 only"
         }
+        if let bad = configuration.environments.first(where: { $0.recipe != nil && ($0.recipe?.macOS != nil) != ($0.os == .macOS) }) {
+            return "\(bad.name): the recipe is not for \(bad.os.label)"
+        }
         if let problem = MacVirtualMachineLimit.problem(environments: configuration.environments, scope: configuration.scope) {
             return problem
         }

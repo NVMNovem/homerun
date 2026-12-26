@@ -15,7 +15,8 @@ import Testing
             images: dir.appendingPathComponent("images"), downloads: dir.appendingPathComponent("downloads"),
             builds: dir.appendingPathComponent("builds"), logs: dir.appendingPathComponent("logs"),
             kernel: dir.appendingPathComponent("vmlinux"), initfs: dir.appendingPathComponent("initfs.ext4"),
-            store: dir.appendingPathComponent("store"))
+            store: dir.appendingPathComponent("store"),
+            xcode: dir.appendingPathComponent("xcode"), guestAgent: dir.appendingPathComponent("homerun-guest"))
         return HomerunAgent(.init(
             configurationFile: ConfigurationFile(url: dir.appendingPathComponent("config.json")),
             credentials: MemoryCredentials(token: "github_pat_x"), host: host,

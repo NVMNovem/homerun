@@ -46,6 +46,17 @@ import Testing
             _ = FileManager.default.createFile(atPath: request.output, contents: Data("image".utf8))
             return code
         }
+        var macProblem: String?
+        var macOSBuildProblem: String? { lock.withLock { macProblem } }
+        var latestMac = MacRestoreImage(version: "27.0.1", build: "26A100", url: URL(string: "https://updates.cdn-apple.com/mac.ipsw")!)
+        func latestMacOS() async throws -> MacRestoreImage { lock.withLock { latestMac } }
+        var installs: [MacInstallRequest] = []
+        func installMacOS(_ request: MacInstallRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+            lock.withLock { installs.append(request) }
+            output(MacInstallRequest.progressLine(0.5) + "\n")
+            try FileManager.default.createDirectory(atPath: request.output, withIntermediateDirectories: false)
+            return 0
+        }
         func allocatedBytes(of path: String) -> UInt64 { 4 * .gibibyte }
     }
 
@@ -62,7 +73,8 @@ import Testing
             images: dir.appendingPathComponent("images"), downloads: dir.appendingPathComponent("downloads"),
             builds: dir.appendingPathComponent("builds"), logs: dir.appendingPathComponent("logs"),
             kernel: dir.appendingPathComponent("kernel/vmlinux"), initfs: dir.appendingPathComponent("initfs.ext4"),
-            store: dir.appendingPathComponent("store"))
+            store: dir.appendingPathComponent("store"),
+            xcode: dir.appendingPathComponent("xcode"), guestAgent: dir.appendingPathComponent("homerun-guest"))
         return ImageBuilder(paths: paths, backend: backend, hooks: .init(
             reserve: { _, _ in calls.reserve() },
             release: { calls.lock.withLock { calls.released += 1 } },
@@ -186,5 +198,77 @@ import Testing
         let builder = makeBuilder(Backend(), Calls())
         await builder.build(RunnerEnvironment(name: "imported", rootfs: "/a.ext4"))
         #expect(await builder.status.isEmpty)
+    }
+
+    // MARK: macOS
+
+    func macEnv(_ recipe: MacRecipe = MacRecipe()) throws -> RunnerEnvironment {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("agent".utf8).write(to: dir.appendingPathComponent("homerun-guest"))
+        return RunnerEnvironment(name: "macos", os: .macOS, rootfs: "", isDefault: false,
+                                 recipe: EnvironmentRecipe(script: "echo hi", macOS: recipe))
+    }
+
+    func images() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("images").path)) ?? []).sorted()
+    }
+
+    @Test func theFirstMacBuildInstallsMacOSAndLaterOnesReuseIt() async throws {
+        let backend = Backend(), calls = Calls()
+        let builder = makeBuilder(backend, calls, freeDisk: 200 * .gibibyte)
+        let xcode = dir.appendingPathComponent("Xcode_26.2.xip")
+        let environment = try macEnv(MacRecipe(xcode: xcode.path))
+        try Data("xip".utf8).write(to: xcode)
+        await builder.build(environment)
+        await builder.waitUntilIdle()
+
+        #expect(await builder.status.first?.phase == .succeeded)
+        #expect(backend.installs.count == 1)
+        #expect(backend.downloaded == ["actions-runner-osx-arm64-2.340.0.tar.gz", "macos-27.0.1-26A100.ipsw"])
+        #expect(backend.sharedFiles == ["Xcode.xip", "actions-runner-osx-arm64-2.340.0.tar.gz", "custom.sh", "homerun-guest", "setup.sh"])
+        let request = try #require(backend.requests.first)
+        #expect(request.os == .macOS)
+        #expect(request.baseImage.hasSuffix("images/macos-27.0.1-26A100.macbase"))
+        #expect(images().contains("macos-27.0.1-26A100.macbase"))
+        #expect(calls.finished.first?.1.hasSuffix(".macvm") == true)
+        #expect(calls.finished.first?.2.macOSVersion == "27.0.1")
+        // The 25 GB download is gone once it is installed.
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("downloads/macos-27.0.1-26A100.ipsw").path))
+
+        await builder.build(environment)
+        await builder.waitUntilIdle()
+        #expect(backend.installs.count == 1)
+        #expect(backend.requests.count == 2)
+    }
+
+    @Test func aNewerMinimumReplacesTheInstalledMacOS() async throws {
+        let backend = Backend(), calls = Calls()
+        let builder = makeBuilder(backend, calls)
+        let old = dir.appendingPathComponent("images/macos-27.0-26A1.macbase")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        await builder.build(try macEnv(MacRecipe(minimumMacOS: "27.0.1")))
+        await builder.waitUntilIdle()
+        #expect(await builder.status.first?.phase == .succeeded)
+        #expect(images().filter { $0.hasSuffix(".macbase") } == ["macos-27.0.1-26A100.macbase"])
+
+        await builder.build(try macEnv(MacRecipe(minimumMacOS: "28")))
+        await builder.waitUntilIdle()
+        #expect(await builder.status.first?.detail?.contains("the newest macOS Apple offers for this Mac is 27.0.1") == true)
+    }
+
+    @Test func aMacThatCannotBuildSaysSoBeforeDownloading() async throws {
+        let backend = Backend(), calls = Calls()
+        backend.macProblem = MacRecipe.hostProblem(macOSMajorVersion: 26)
+        let builder = makeBuilder(backend, calls)
+        await builder.build(try macEnv())
+        await builder.waitUntilIdle()
+        #expect(await builder.status.first?.detail?.contains("needs macOS 27") == true)
+        #expect(backend.downloaded.isEmpty)
+
+        backend.macProblem = nil
+        let small = makeBuilder(backend, calls, freeDisk: 60 * .gibibyte)
+        await small.build(try macEnv())
+        await small.waitUntilIdle()
+        #expect(await small.status.first?.detail == "Only 60 GB free; a build needs 85 GB.")
     }
 }

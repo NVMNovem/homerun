@@ -330,13 +330,22 @@ public actor HomerunAgent: AgentConnection {
         return configuration.environments
     }
 
-    /// Deletes built images no environment uses any more (``ImageRetention``). Only Homerun's own
-    /// images directory is touched.
+    /// Deletes built images no environment uses any more (``ImageRetention``), unused Xcode archives,
+    /// and macOS itself once no environment runs it. Only Homerun's own directories are touched.
     private func pruneImages(_ environments: [RunnerEnvironment]) {
         guard let directory = deps.imageBuild?.paths.images,
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
-        let files = names.filter { $0.hasSuffix(".ext4") }.map { directory.appendingPathComponent($0).path }
-        for file in ImageRetention.removable(files: files, environments: environments) {
+        let files = names.filter(ImageRetention.isImage).map { directory.appendingPathComponent($0).path }
+        var removable = ImageRetention.removable(files: files, environments: environments)
+        if let paths = deps.imageBuild?.paths { removable += XcodeArchive.unused(in: paths.xcode, environments: environments) }
+        if !environments.contains(where: { $0.os == .macOS }) {
+            removable += names.map { directory.appendingPathComponent($0).path }.filter { MacBaseImage(path: $0) != nil }
+            if let downloads = deps.imageBuild?.paths.downloads {
+                removable += ((try? FileManager.default.contentsOfDirectory(atPath: downloads.path)) ?? [])
+                    .filter { $0.contains(".ipsw") }.map { downloads.appendingPathComponent($0).path }
+            }
+        }
+        for file in removable {
             do {
                 try FileManager.default.removeItem(atPath: file)
                 deps.log("removed the unused image \(URL(fileURLWithPath: file).lastPathComponent)")
