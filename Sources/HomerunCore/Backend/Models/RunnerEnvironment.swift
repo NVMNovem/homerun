@@ -10,7 +10,8 @@ public struct RunnerEnvironment: Sendable, Equatable, Codable, Identifiable {
     public var name: String
     public var os: RunnerOS
     public var arch: RunnerArch
-    /// Golden ext4 rootfs. Every VM boots an APFS clone of it. Empty until the first build.
+    /// Golden ext4 rootfs, or for macOS a VM bundle folder. Every VM boots an APFS clone of it.
+    /// Empty until the first build.
     public var rootfs: String
     public var cpus: Int
     public var memoryBytes: UInt64

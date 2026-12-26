@@ -1,4 +1,5 @@
 import Foundation
+import HomerunCore
 
 /// Where Homerun keeps its files: `~/Library/Application Support/Homerun`.
 public struct HomerunPaths: Sendable {
@@ -33,8 +34,12 @@ public struct HomerunPaths: Sendable {
     public var kernel: URL { root.appendingPathComponent("kernel/vmlinux") }
     public var initfs: URL { root.appendingPathComponent("initfs.ext4") }
 
-    /// `homerun-vm`, next to the running executable (all three live in Contents/MacOS).
-    public var helper: URL {
-        Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("homerun-vm")
+    /// `homerun-vm`, next to the running executable (all of them live in Contents/MacOS).
+    public var helper: URL { Self.sibling("homerun-vm") }
+    /// The guest agent that macOS image builds copy into the image.
+    public var guestAgent: URL { Self.sibling(MacProvisionScript.guestAgentName) }
+
+    private static func sibling(_ name: String) -> URL {
+        Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent(name)
     }
 }

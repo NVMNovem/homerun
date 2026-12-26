@@ -69,6 +69,25 @@ extension ProcessTests {
         #expect(perms?.intValue == 0o600)
     }
 
+    @Test func aMacEnvironmentNeedsNoLinuxKernelAndSaysSoInTheRequest() async throws {
+        let host = try makeHost(script: """
+            read -r request; read -r jit
+            echo "$request" > "\(dir.path)/request.json"
+            """)
+        for f in ["vmlinux", "initfs.ext4"] { try FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
+        let bundle = dir.appendingPathComponent("macos.macvm")
+        let mac = RunnerEnvironment(name: "macos", os: .macOS, rootfs: bundle.path, isDefault: false)
+        await #expect(throws: HomerunError.self) { try await host.prepare(mac) }
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        try await host.prepare(mac)
+        await #expect(throws: HomerunError.self) { try await host.prepare(env) }
+
+        let machine = try await host.start(name: "homerun-m-2", environment: mac, jitConfig: Redacted("j"), onEvent: { _ in })
+        await machine.waitUntilExit()
+        let request = try JSONDecoder().decode(HelperRequest.self, from: Data(contentsOf: dir.appendingPathComponent("request.json")))
+        #expect(request.os == .macOS && request.rootfs == bundle.path && request.cache == nil)
+    }
+
     @Test func stopSendsSIGTERMAndTheHelperExits() async throws {
         let host = try makeHost(script: """
             trap 'echo stopped > "\(dir.path)/stopped"; exit 143' TERM

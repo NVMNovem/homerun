@@ -1,4 +1,4 @@
-// homerun-vm: runs one job's Linux VM, then exits. Started by homerund, one process per VM, so a
+// homerun-vm: runs one job's VM (Linux or macOS), then exits. Started by homerund, one process per VM, so a
 // crashing VM takes down only its own job.
 //
 // `homerun-vm provision`: builds one environment image instead. stdin: a ProvisionRequest as JSON.
@@ -53,7 +53,10 @@ guard let jitLine = readLine(strippingNewline: true), !jitLine.isEmpty else {
 }
 let jit = Redacted(jitLine)
 
-let vm = LinuxVirtualMachine(request: request, log: note)
+let vm: any JobVirtualMachine = switch request.os {
+case .linux: LinuxVirtualMachine(request: request, log: note)
+case .macOS: MacVirtualMachine(request: request, log: note)
+}
 
 /// Stops on the first of: SIGTERM/SIGINT (twice escalates), stdin closing, or a hung shutdown.
 let signals = AsyncSignalHandler.create(notify: [SIGINT, SIGTERM])

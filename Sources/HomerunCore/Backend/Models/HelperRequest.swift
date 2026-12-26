@@ -5,7 +5,10 @@ import Foundation
 /// helper stops its VM and exits, so a crashed agent leaves no VM running.
 public struct HelperRequest: Sendable, Equatable, Codable {
     public var name: String
-    /// Golden ext4 rootfs to clone (APFS clonefile) for this VM.
+    /// macOS VMs run in Virtualization.framework and use neither `kernel`, `initfs`, `user`,
+    /// `workingDirectory`, `path` nor `cache`.
+    public var os: RunnerOS
+    /// What this VM clones (APFS clonefile): a golden ext4 rootfs, or for macOS a VM bundle folder.
     public var rootfs: String
     /// Per-VM directory (the clone, boot log). Deleted by the helper when it exits.
     public var vmDirectory: String
@@ -22,12 +25,13 @@ public struct HelperRequest: Sendable, Equatable, Codable {
     /// The environment's build cache, mounted at ``ProvisionScript/workFolder``. Nil: no cache.
     public var cache: CacheRequest?
 
-    public init(name: String, rootfs: String, vmDirectory: String, kernel: String, initfs: String,
+    public init(name: String, os: RunnerOS = .linux, rootfs: String, vmDirectory: String, kernel: String, initfs: String,
                 cpus: Int, memoryBytes: UInt64, rosetta: Bool = false, user: String = "runner",
                 workingDirectory: String = "/home/runner/actions-runner",
                 path: String = "/opt/swift/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 cache: CacheRequest? = nil) {
         self.name = name
+        self.os = os
         self.rootfs = rootfs
         self.vmDirectory = vmDirectory
         self.kernel = kernel
