@@ -101,9 +101,14 @@ public struct HelperProcessHost: VirtualMachineHost {
     /// helper's output (the setup script's, then its own) comes to `output` in order. Cancelling
     /// the calling task stops the helper, which stops the VM and deletes the unfinished image.
     public func provision(_ request: ProvisionRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+        try await runHelper("provision", request: request, output: output)
+    }
+
+    /// Runs `homerun-vm <verb>` like ``provision(_:output:)``, with `request` as its only input.
+    public func runHelper(_ verb: String, request: some Encodable, output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
         let process = Process()
         process.executableURL = paths.helper
-        process.arguments = ["provision"]
+        process.arguments = [verb]
         let stdin = Pipe(), stdout = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout

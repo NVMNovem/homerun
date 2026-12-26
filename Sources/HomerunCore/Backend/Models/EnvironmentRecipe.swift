@@ -3,6 +3,8 @@ import Foundation
 /// What an environment's image is built from: stock Ubuntu, the GitHub runner, Swift toolchains
 /// and the person's own steps. Homerun turns it into a setup script (``ProvisionScript``) that runs
 /// once in a build VM; the result is the golden ext4 every job VM clones (spike S8, plan B).
+///
+/// A macOS environment's recipe has ``macOS`` set and no toolchains, Ubuntu packages or base image.
 public struct EnvironmentRecipe: Sendable, Equatable, Hashable, Codable {
     /// Swift toolchains (6.0 or later), each installed in `/opt/swift/<version>`.
     public var swiftVersions: [String]
@@ -15,16 +17,19 @@ public struct EnvironmentRecipe: Sendable, Equatable, Hashable, Codable {
     /// actions/runner version. Nil: the latest when the image is built.
     public var runnerVersion: String?
     public var baseImage: String
+    /// Xcode, simulators and Homebrew packages; set for macOS environments only.
+    public var macOS: MacRecipe?
 
     public init(swiftVersions: [String] = [], defaultSwift: String? = nil, aptPackages: [String] = [],
                 script: String = "", runnerVersion: String? = nil,
-                baseImage: String = EnvironmentRecipe.ubuntu) {
+                baseImage: String = EnvironmentRecipe.ubuntu, macOS: MacRecipe? = nil) {
         self.swiftVersions = swiftVersions
         self.defaultSwift = defaultSwift
         self.aptPackages = aptPackages
         self.script = script
         self.runnerVersion = runnerVersion
         self.baseImage = baseImage
+        self.macOS = macOS
     }
 
     public static let ubuntu = "docker.io/library/ubuntu:24.04"
@@ -37,6 +42,11 @@ public struct EnvironmentRecipe: Sendable, Equatable, Hashable, Codable {
 
     /// What is wrong, for a person; nil when it can be built.
     public var problem: String? {
+        if let macOS {
+            if !swiftVersions.isEmpty { return "A macOS environment gets Swift from Xcode or the Command Line Tools." }
+            if !aptPackages.isEmpty { return "A macOS environment installs Homebrew packages, not Ubuntu ones." }
+            if let problem = macOS.problem { return problem }
+        }
         if let bad = swiftVersions.first(where: { SwiftVersion(string: $0) == nil }) {
             return "\(bad) is not a Swift version (like 6.2.4)."
         }
@@ -91,6 +101,7 @@ public struct EnvironmentRecipe: Sendable, Equatable, Hashable, Codable {
         let removedPackages = old.aptPackages.filter { !aptPackages.contains($0) }
         if !addedPackages.isEmpty { changes.append("Adds packages: \(addedPackages.joined(separator: ", "))") }
         if !removedPackages.isEmpty { changes.append("Removes packages: \(removedPackages.joined(separator: ", "))") }
+        if let macOS, let before = old.macOS { changes += macOS.changes(from: before) }
         if script != old.script { changes.append(script.isEmpty ? "Removes your script" : "Changes your script") }
         if runnerVersion != old.runnerVersion {
             changes.append("Runner \(old.runnerVersion ?? "latest") → \(runnerVersion ?? "latest")")
@@ -141,8 +152,11 @@ public struct BuiltImage: Sendable, Equatable, Codable {
     public var builtAt: Date
     /// Bytes on disk (the file is sparse; this is what it really takes).
     public var allocatedBytes: UInt64
+    /// The macOS in the image; nil for Linux.
+    public var macOSVersion: String?
 
-    public init(recipe: EnvironmentRecipe, runnerVersion: String, builtAt: Date, allocatedBytes: UInt64) {
+    public init(recipe: EnvironmentRecipe, runnerVersion: String, builtAt: Date, allocatedBytes: UInt64, macOSVersion: String? = nil) {
+        self.macOSVersion = macOSVersion
         self.recipe = recipe
         self.runnerVersion = runnerVersion
         self.builtAt = builtAt

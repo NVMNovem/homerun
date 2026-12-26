@@ -48,3 +48,37 @@ extension ProcessTests {
     }
 }
 }
+
+@Suite struct MacProvisionScriptTests {
+    let full = EnvironmentRecipe(script: "echo hi", macOS: MacRecipe(
+        xcode: "/x/Xcode_26.2_Apple_silicon.xip", simulators: ["iOS", "tvOS"], homebrewPackages: ["swiftlint", "node@22"]))
+
+    @Test func theScriptPrintsTheAnnouncedSteps() {
+        for recipe in [full, EnvironmentRecipe(macOS: MacRecipe())] {
+            let steps = MacProvisionScript.render(recipe, runnerVersion: "2.340.0")
+                .split(separator: "\n").filter { $0.hasPrefix("step ") }.map { String($0.dropFirst(5)) }
+            #expect(steps == ProvisionScript.stepNames(for: recipe) + ["done"])
+        }
+    }
+
+    @Test func theScriptIsValidShellAndHasTheChosenTools() throws {
+        let script = MacProvisionScript.render(full, runnerVersion: "2.340.0")
+        #expect(script.hasPrefix("#!/bin/bash\n"))
+        #expect(script.contains("actions-runner-osx-arm64-2.340.0.tar.gz"))
+        #expect(script.contains("\nretry as_runner brew install swiftlint node@22\n"))
+        #expect(script.contains("-downloadPlatform tvOS"))
+        #expect(script.contains("\nPLIST\n"))
+        #expect(!script.contains("CommandLineTools"))
+        for text in [script, MacProvisionScript.render(EnvironmentRecipe(macOS: MacRecipe()), runnerVersion: "2.340.0")] {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("mac-setup-\(UUID()).sh")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            let bash = Process()
+            bash.executableURL = URL(fileURLWithPath: "/bin/bash")
+            bash.arguments = ["-n", file.path]
+            try bash.run()
+            bash.waitUntilExit()
+            #expect(bash.terminationStatus == 0)
+        }
+    }
+}

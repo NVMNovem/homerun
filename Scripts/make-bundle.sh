@@ -56,6 +56,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<!-- Menu bar app; the Dock icon shows only while the window is open. -->
 	<key>LSUIElement</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>Homerun sets up a new macOS virtual machine on this Mac over its private network while it builds a macOS environment.</string>
 </dict>
 </plist>
 PLIST

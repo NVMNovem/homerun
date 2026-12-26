@@ -16,6 +16,13 @@ public protocol ImageBuildBackend: Sendable {
     /// Runs one build VM. `output` gets the script's output as it arrives, in order. Cancelling
     /// the calling task stops the VM. Returns the script's exit code.
     func provision(_ request: ProvisionRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32
-    /// Bytes a (sparse) file really takes on disk.
+    /// Why this Mac cannot build macOS images, for a person; nil when it can.
+    var macOSBuildProblem: String? { get }
+    /// The newest macOS Apple offers for VMs on this Mac.
+    func latestMacOS() async throws -> MacRestoreImage
+    /// Installs macOS into a new VM folder. Cancelling the calling task stops it. Returns the
+    /// installer's exit code.
+    func installMacOS(_ request: MacInstallRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32
+    /// Bytes a (sparse) file or a folder of them really takes on disk.
     func allocatedBytes(of path: String) -> UInt64
 }

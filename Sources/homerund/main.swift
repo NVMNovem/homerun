@@ -38,7 +38,8 @@ let agent = HomerunAgent(.init(
     log: log.write,
     imageBuild: .init(
         paths: .init(images: paths.images, downloads: paths.downloads, builds: paths.builds, logs: paths.logs,
-                     kernel: paths.kernel, initfs: paths.initfs, store: paths.store),
+                     kernel: paths.kernel, initfs: paths.initfs, store: paths.store, xcode: paths.xcode,
+                     guestAgent: paths.guestAgent),
         backend: MacImageBuildBackend(paths: paths, host: host, log: log.write)),
     eventSockets: URLSessionEventSocketConnector(),
     caches: caches,

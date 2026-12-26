@@ -15,7 +15,8 @@ import Testing
             images: dir.appendingPathComponent("images"), downloads: dir.appendingPathComponent("downloads"),
             builds: dir.appendingPathComponent("builds"), logs: dir.appendingPathComponent("logs"),
             kernel: dir.appendingPathComponent("vmlinux"), initfs: dir.appendingPathComponent("initfs.ext4"),
-            store: dir.appendingPathComponent("store"))
+            store: dir.appendingPathComponent("store"),
+            xcode: dir.appendingPathComponent("xcode"), guestAgent: dir.appendingPathComponent("homerun-guest"))
         return HomerunAgent(.init(
             configurationFile: ConfigurationFile(url: dir.appendingPathComponent("config.json")),
             credentials: MemoryCredentials(token: "github_pat_x"), host: host,
@@ -58,6 +59,26 @@ import Testing
         #expect(await a.checkRunnerUpdates() == ["default"])
         #expect(await eventually { (try? await a.configuration()?.environments[0].built?.runnerVersion) == "2.341.0" })
         #expect(try await a.configuration()?.environments[1].built?.runnerVersion == "2.330.0")
+    }
+
+    @Test func leftoversOfAnInterruptedBuildAndOfMacOSAreRemoved() async throws {
+        let fm = FileManager.default
+        let build = dir.appendingPathComponent("builds/macos/big"), base = dir.appendingPathComponent("images/macos-27.0-26A1.macbase")
+        let download = dir.appendingPathComponent("downloads/macos-27.0-26A1.ipsw.partial")
+        for folder in [build, base, download] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let a = agent()
+        var configuration = PoolConfiguration(scope: .organization(name: "o", runnerGroupID: 3), environments: [])
+        let mac = RunnerEnvironment(name: "macos", os: .macOS, rootfs: "/elsewhere.macvm", isDefault: false)
+        configuration.environments = [RunnerEnvironment(name: "default", rootfs: "/elsewhere.ext4"), mac]
+        try await a.setConfiguration(configuration)
+        try await a.start()
+        #expect(!fm.fileExists(atPath: build.path))
+        #expect(fm.fileExists(atPath: base.path) && fm.fileExists(atPath: download.path))
+        // Without a macOS environment, macOS itself goes too.
+        configuration.environments.removeLast()
+        try await a.setConfiguration(configuration)
+        #expect(!fm.fileExists(atPath: base.path) && !fm.fileExists(atPath: download.path))
+        try await a.stop(drain: false)
     }
 
     @Test func aNewImageStartsWithAnEmptyCache() async throws {

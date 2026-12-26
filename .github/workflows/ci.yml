@@ -21,7 +21,8 @@ jobs:
 
   macos:
     name: Full package on macOS
-    runs-on: macos-26
+    # macOS 27 and Xcode 27: setting up macOS VMs needs their SDK. Homerun itself still runs on macOS 26.
+    runs-on: xcode-27
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -43,8 +44,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: spm-macos-26-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: spm-macos-26-${{ hashFiles('Package.resolved') }}-
+          key: spm-xcode-27-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: spm-xcode-27-${{ hashFiles('Package.resolved') }}-
       - run: swift build --build-tests
       - run: swift test --skip-build --parallel
       - name: Bundle (ad-hoc signed)

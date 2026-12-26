@@ -6,13 +6,13 @@
 ![macOS 26 on Apple silicon](https://img.shields.io/badge/macOS-26%20%C2%B7%20Apple%20silicon-000000.svg?logo=apple)
 
 Self-hosted GitHub Actions runners on your Apple silicon Mac. Every job gets a fresh Linux VM
-(Apple's [Containerization](https://github.com/apple/containerization) package, in process), which is
-thrown away after the job. No Docker. GitHub access comes from the Homerun GitHub App through
+(Apple's [Containerization](https://github.com/apple/containerization) package, in process) or macOS VM
+(Virtualization.framework), which is thrown away after the job. No Docker. GitHub access comes from the Homerun GitHub App through
 Novem's shared Homerun service (`homerun sign-in`), your own
 [self-hosted service](https://github.com/NVMNovem/homerun-service), or a fine-grained token on the Mac.
 
 **Status: Phase 2 in progress (the Mac app).** Not released.
-Requires an Apple silicon Mac on macOS 26.
+Requires an Apple silicon Mac on macOS 26; macOS jobs need macOS 27.
 
 ## How it works
 
@@ -38,6 +38,12 @@ Requires an Apple silicon Mac on macOS 26.
 - **X64 (amd64) environments** are opt-in: add one in Environments with architecture X64. Its
   image holds the x64 runner and x86-64 toolchains, and its VMs run them through Rosetta, about 3 to
   4 times slower. Its runners carry `X64` instead of `ARM64`; it is never the default.
+- **macOS environments** are opt-in: add one in Environments, or with `homerun environments add-macos`.
+  Every job runs in a clone of its image, at most two at once per Mac (macOS allows no more). The first
+  build downloads macOS from Apple (about 25 GB) and installs it by itself; add Xcode by choosing the
+  `.xip` you downloaded from Apple, plus simulators, Homebrew packages and your own script. Building
+  needs macOS 27, 85 GB of free disk (110 GB with Xcode), and once your permission to use the local
+  network, which is how Homerun reaches the new VM. There is no build cache on macOS yet.
 - **No Docker in jobs.** `container:`, `services:` and Docker actions fail at once with a message
   that says why (the VM's `docker` is a stub). Put the tools a job needs in an environment's packages
   or script instead, and start a database from a step (`sudo service postgresql start`).
@@ -134,7 +140,7 @@ pick, plus your own packages and script, in a build VM. New jobs switch to a new
 ready; running jobs finish on the old one. Once a day the agent checks for a newer GitHub runner and rebuilds the
 environments that follow the latest one; Environments says when a newer Swift patch release is out.
 Images nothing uses any more are deleted. Jobs do not start while less than 10 GB of disk is free
-(builds need 25 GB); the app says why. To build from source instead:
+(Linux builds need 25 GB); the app says why. To build from source instead:
 `Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
 
 ## Layout
@@ -143,9 +149,10 @@ Images nothing uses any more are deleted. Jobs do not start while less than 10 G
 |---|---|---|
 | `HomerunCore` | macOS, Linux | Pool and scheduling, GitHub client (token and service), labels, safety gates, memory budget, agent logic, helper process host, the app's status summary and first-run steps |
 | `HomerunCLI` | macOS, Linux | `homerun` commands over an `AgentConnection` seam |
-| `HomerunMac` | macOS | Containerization VM, Keychain, XPC, SMAppService, system facts |
+| `HomerunMac` | macOS | Containerization and macOS VMs, Keychain, XPC, SMAppService, system facts |
 | `HomerunApp` | macOS | The app: window, menu bar extra and first run (SwiftUI) |
 | `homerund`, `homerun-vm`, `homerun` | macOS | The agent, the VM helper, the CLI |
+| `homerun-guest` | macOS | Runs inside macOS VMs: takes the job from `homerun-vm` over vsock |
 
 ```sh
 swift test   # on Linux: HomerunCore and HomerunCLI; on a Mac: everything

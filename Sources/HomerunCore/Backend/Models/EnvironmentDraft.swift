@@ -16,6 +16,13 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
     public var isDefault: Bool
     /// x64 (amd64) runs through Rosetta (M3.5). Chosen when the environment is added; fixed after.
     public var arch: RunnerArch
+    /// Linux or macOS. Chosen when the environment is added; fixed after.
+    public var os: RunnerOS
+    /// macOS: the Xcode `.xip` the person picked; the app copies it when saving.
+    public var xcode: String?
+    public var simulators: Set<String>
+    /// macOS: empty for the macOS this Mac already downloaded.
+    public var minimumMacOS: String
     /// Editing an existing environment (its name is fixed).
     public var isNew: Bool
 
@@ -31,6 +38,10 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         memoryGB = Int(size.memoryBytes / .gibibyte)
         isDefault = false
         arch = .arm64
+        os = .linux
+        xcode = nil
+        simulators = []
+        minimumMacOS = ""
         isNew = true
     }
 
@@ -39,22 +50,33 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         name = environment.name
         swiftVersions = Set(recipe.swiftVersions)
         defaultSwift = recipe.defaultSwift
-        packages = recipe.aptPackages.joined(separator: " ")
+        packages = (recipe.macOS?.homebrewPackages ?? recipe.aptPackages).joined(separator: " ")
         script = recipe.script
         cpus = environment.cpus
         memoryGB = Int(environment.memoryBytes / .gibibyte)
         isDefault = environment.isDefault
         arch = environment.arch
+        os = environment.os
+        xcode = recipe.macOS?.xcode
+        simulators = Set(recipe.macOS?.simulators ?? [])
+        minimumMacOS = recipe.macOS?.minimumMacOS ?? ""
         isNew = false
     }
 
     public var recipe: EnvironmentRecipe {
+        let packages = packages.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "," }).map(String.init)
+        let script = script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : script
+        if os == .macOS {
+            let minimum = minimumMacOS.trimmingCharacters(in: .whitespaces)
+            return EnvironmentRecipe(script: script, macOS: MacRecipe(
+                xcode: xcode, simulators: xcode == nil ? [] : MacRecipe.simulatorPlatforms.filter(simulators.contains),
+                homebrewPackages: packages, minimumMacOS: minimum.isEmpty ? nil : minimum))
+        }
         let versions = swiftVersions.sorted(by: SwiftVersion.isOrderedBefore)
         return EnvironmentRecipe(
             swiftVersions: versions,
             defaultSwift: defaultSwift.flatMap { versions.contains($0) ? $0 : nil },
-            aptPackages: packages.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "," }).map(String.init),
-            script: script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : script)
+            aptPackages: packages, script: script)
     }
 
     /// What is wrong, for a person; nil when it can be saved.
@@ -71,7 +93,10 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         if arch == .x64 && isDefault {
             return "The default environment runs natively (ARM64). Add an X64 environment as an extra one."
         }
+        if os == .macOS && arch != .arm64 { return "macOS environments are ARM64 only." }
+        if os == .linux && name == "macos" { return "The name macos is for a macOS environment." }
         if let problem = recipe.problem { return problem }
+        if os == .macOS && memoryGB < 4 { return "A macOS VM needs at least 4 GB." }
         if cpus < 1 { return "A VM needs at least one CPU." }
         if memoryGB < 2 { return "A VM needs at least 2 GB." }
         if !budget.fits(UInt64(memoryGB) * .gibibyte, alreadyUsed: 0) {
@@ -83,12 +108,19 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
     /// The environment to save. Keeps the image and build record of `existing`, so the old image
     /// serves until the new one is built.
     public func environment(existing: RunnerEnvironment?) -> RunnerEnvironment {
-        var environment = existing ?? RunnerEnvironment(name: name, arch: arch, rootfs: "", isDefault: isDefault)
+        var environment = existing ?? RunnerEnvironment(name: name, os: os, arch: arch, rootfs: "", isDefault: isDefault)
         environment.recipe = recipe
         environment.cpus = cpus
         environment.memoryBytes = UInt64(memoryGB) * .gibibyte
         return environment
     }
+
+    /// What a macOS environment costs, shown next to the choice.
+    public static let macLimits = """
+        Every job gets a fresh macOS VM; macOS allows two of them at once on a Mac. The first build \
+        downloads macOS from Apple (about 25 GB) and needs about 85 GB of free disk space, 110 GB \
+        with Xcode. Jobs pick it with `homerun-macos` or its own label.
+        """
 
     /// What an X64 environment costs, shown next to the choice and on the environment.
     public static let x64Limits = """

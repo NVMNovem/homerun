@@ -25,6 +25,8 @@ public struct HomerunPaths: Sendable {
     public var images: URL { root.appendingPathComponent("images") }
     /// Download cache for image builds (runner, Swift toolchains, the kernel archive).
     public var downloads: URL { root.appendingPathComponent("downloads") }
+    /// Homerun's copies of the Xcode archives that macOS environments use.
+    public var xcode: URL { root.appendingPathComponent("xcode") }
     /// Working directories of running image builds.
     public var builds: URL { root.appendingPathComponent("builds") }
     /// Containerization's OCI image store (the vminit image).

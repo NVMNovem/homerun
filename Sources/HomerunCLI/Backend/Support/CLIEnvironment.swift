@@ -12,6 +12,8 @@ public struct CLIEnvironment: Sendable {
     public var localFacts: @Sendable () -> SystemFacts
     /// Opens a URL in the browser (the device-flow page). Does nothing in tests.
     public var openURL: @Sendable (URL) -> Void
+    /// Where copies of Xcode archives go (``XcodeArchive``).
+    public var xcodeFolder: URL
     /// This CLI, to tell whether the agent is the same build from the same app. Nil in tests.
     public var client: AgentClient?
 
@@ -19,7 +21,10 @@ public struct CLIEnvironment: Sendable {
                 secrets: any SecretReader = TerminalSecretReader(),
                 fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                 localFacts: @escaping @Sendable () -> SystemFacts = { SystemFacts(agentReachable: false) },
-                openURL: @escaping @Sendable (URL) -> Void = { _ in }, client: AgentClient? = nil) {
+                openURL: @escaping @Sendable (URL) -> Void = { _ in },
+                xcodeFolder: URL = FileManager.default.temporaryDirectory.appendingPathComponent("homerun-xcode"),
+                client: AgentClient? = nil) {
+        self.xcodeFolder = xcodeFolder
         self.connection = connection
         self.service = service
         self.output = output

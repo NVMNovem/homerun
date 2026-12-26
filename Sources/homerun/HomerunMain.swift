@@ -30,6 +30,7 @@ enum HomerunMain {
                 open.arguments = [url.absoluteString]
                 try? open.run()
             },
+            xcodeFolder: HomerunPaths.standard.xcode,
             client: .current)
         do {
             var command = try HomerunCommand.parseAsRoot()

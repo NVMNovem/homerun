@@ -23,6 +23,34 @@ final class MacGuest: NSObject, VZVirtualMachineDelegate, @unchecked Sendable {
         }
     }
 
+    /// The first start after macOS was installed: macOS creates `user` (an administrator who is
+    /// logged in automatically), turns on SSH and skips Setup Assistant. Needs macOS 27 on both sides.
+    func startProvisioning(user: String, password: String) async throws {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                queue.async {
+                    do {
+                        let provisioning = VZMacGuestProvisioningOptions()
+                        provisioning.fullName = user
+                        provisioning.username = user
+                        provisioning.password = password
+                        provisioning.logsInAutomatically = true
+                        provisioning.enablesRemoteLogin = true
+                        let options = VZMacOSVirtualMachineStartOptions()
+                        try options.setGuestProvisioning(provisioning)
+                        self.machine.start(options: options) { error in
+                            if let error { continuation.resume(throwing: Self.explain(error)) } else { continuation.resume() }
+                        }
+                    } catch { continuation.resume(throwing: error) }
+                }
+            }
+        }
+        #endif
+        throw HomerunError.host(MacRecipe.hostProblem(macOSMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+            ?? "this Homerun was built without support for macOS images")
+    }
+
     /// Shut down, stopped or crashed.
     var hasEnded: Bool { ended.value != nil }
 

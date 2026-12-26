@@ -1,13 +1,13 @@
 import Foundation
 
-/// Builds environment images in the background, one at a time: waits until running jobs leave
-/// room for the build VM, downloads on the Mac, runs the generated setup script in a stock Ubuntu
-/// VM, and hands the new golden ext4 to the agent, which switches new jobs to it. Running jobs keep
+/// Builds environment images in the background, one at a time: downloads on the Mac, waits until
+/// running jobs leave room for the build VM, runs the generated setup script in a stock Ubuntu or
+/// macOS VM, and hands the new image to the agent, which switches new jobs to it. Running jobs keep
 /// the image they booted (each VM has its own APFS clone). A failed build changes nothing: the old
 /// image keeps serving.
 public actor ImageBuilder {
     public struct Paths: Sendable {
-        /// Built golden images, `<environment>-<timestamp>.ext4`.
+        /// Built images, `<environment>-<timestamp>.ext4` or `.macvm`, and the ``MacBaseImage``.
         public var images: URL
         /// Download cache, shared by builds.
         public var downloads: URL
@@ -18,8 +18,15 @@ public actor ImageBuilder {
         public var kernel: URL
         public var initfs: URL
         public var store: URL
+        /// Homerun's copies of Xcode archives (``XcodeArchive``).
+        public var xcode: URL
+        /// `homerun-guest`, copied into macOS images.
+        public var guestAgent: URL
 
-        public init(images: URL, downloads: URL, builds: URL, logs: URL, kernel: URL, initfs: URL, store: URL) {
+        public init(images: URL, downloads: URL, builds: URL, logs: URL, kernel: URL, initfs: URL, store: URL,
+                    xcode: URL, guestAgent: URL) {
+            self.xcode = xcode
+            self.guestAgent = guestAgent
             self.images = images
             self.downloads = downloads
             self.builds = builds
@@ -53,8 +60,10 @@ public actor ImageBuilder {
     /// Memory and CPUs of the build VM.
     public static let buildMemory: UInt64 = 4 * .gibibyte
     public static let buildCPUs = 4
+    /// The macOS build VM: Xcode's first launch and simulators need more than a Linux build.
+    public static let macBuildMemory: UInt64 = 8 * .gibibyte
     /// A build needs room for downloads (a Swift toolchain is about 1 GB) and the image (about 4 GB
-    /// per toolchain).
+    /// per toolchain). macOS images: ``MacRecipe/minimumFreeDisk(hasBase:)``.
     public static let minimumFreeDisk: UInt64 = 25 * .gibibyte
 
     private let paths: Paths
@@ -181,7 +190,7 @@ public actor ImageBuilder {
 
     private func setProgress(_ name: String, _ fraction: Double) {
         guard generations[name] == running[name] else { return }
-        if builds[name]?.phase == .downloading { builds[name]?.progress = fraction }
+        if builds[name]?.phase == .downloading || builds[name]?.phase == .installing { builds[name]?.progress = fraction }
     }
 
     private func finish(_ name: String, _ phase: ImageBuild.Phase, _ detail: String?, steps: [BuildStep]? = nil) {
@@ -201,27 +210,27 @@ public actor ImageBuilder {
         running[name] = generation
         guard let recipe = environment.recipe else { return }
         if let problem = recipe.problem { return finish(name, .failed, problem) }
+        let isMac = environment.os == .macOS
+        if isMac, let problem = backend.macOSBuildProblem { return finish(name, .failed, problem) }
+        let base = isMac ? self.base(for: recipe) : nil
         let free = hooks.freeDiskBytes()
-        guard free >= Self.minimumFreeDisk else {
-            return finish(name, .failed, "Only \(gigabytes(free)) free; a build needs \(gigabytes(Self.minimumFreeDisk)).")
-        }
-
-        // Memory: on a 16 GB Mac a job and a build do not fit together, so the build waits.
-        var reserved = false
-        while !Task.isCancelled {
-            if await hooks.reserve(Self.buildMemory, environment.os) { reserved = true; break }
-            update(name, .waitingForMemory, "Waiting for running jobs to finish")
-            do { try await sleep(.seconds(10)) } catch { break }
-        }
-        guard reserved else {
-            await hooks.release()
-            return finish(name, .cancelled, "Cancelled")
+        let needed = recipe.macOS?.minimumFreeDisk(hasBase: base != nil) ?? Self.minimumFreeDisk
+        guard free >= needed else {
+            return finish(name, .failed, "Only \(gigabytes(free)) free; a build needs \(gigabytes(needed)).")
         }
 
         let work = paths.builds.appendingPathComponent(name)
-        let output = paths.images.appendingPathComponent("\(name)-\(Self.stamp(now())).ext4")
+        // Built in the working directory and moved when it is complete: what is in `images` is
+        // finished, and whatever no environment uses there may be deleted at any time.
+        let fileExtension = isMac ? ImageRetention.macExtension : "ext4"
+        var date = now()
+        var image: URL
+        repeat {   // two builds within a second
+            image = paths.images.appendingPathComponent("\(name)-\(Self.stamp(date)).\(fileExtension)")
+            date += 1
+        } while FileManager.default.fileExists(atPath: image.path)
+        let output = work.appendingPathComponent(image.lastPathComponent)
         let logURL = paths.logs.appendingPathComponent("\(ImageBuild.logName(name)).log")
-        var keepOutput = false
         do {
             let fm = FileManager.default
             for dir in [paths.images, paths.downloads, paths.logs] {
@@ -234,36 +243,44 @@ public actor ImageBuilder {
             let logFile = try FileHandle(forWritingTo: logURL)
             defer { try? logFile.close() }
 
-            update(name, .downloading, "Linux kernel", progress: 0)
-            try await backend.ensureKernel { fraction in Task { await self.setProgress(name, fraction) } }
-            update(name, .downloading, "Init filesystem")
-            try await backend.ensureInitFilesystem()
+            // Downloads need no VM, so running jobs are not held up by them.
+            if !isMac {
+                update(name, .downloading, "Linux kernel", progress: 0)
+                try await backend.ensureKernel { fraction in Task { await self.setProgress(name, fraction) } }
+                update(name, .downloading, "Init filesystem")
+                try await backend.ensureInitFilesystem()
+            }
             update(name, .downloading, "Finding the newest GitHub runner")
             let runnerVersion: String
             if let pinned = recipe.runnerVersion { runnerVersion = pinned } else { runnerVersion = try await backend.latestRunnerVersion() }
             let downloads = ProvisionScript.downloads(for: recipe, runnerVersion: runnerVersion, arch: environment.arch)
             for item in downloads {
-                try Task.checkCancellation()
-                update(name, .downloading, item.title, progress: 0)
-                try await backend.download(item, into: paths.downloads) { fraction in Task { await self.setProgress(name, fraction) } }
+                try await download(item, for: name)
                 // An APFS clone where possible: the share costs no extra disk.
                 try fm.copyItem(at: paths.downloads.appendingPathComponent(item.fileName),
                                 to: share.appendingPathComponent(item.fileName))
             }
-            try write(ProvisionScript.render(recipe, runnerVersion: runnerVersion, arch: environment.arch), to: share.appendingPathComponent(ProvisionScript.scriptName))
-            try write(ProvisionScript.entrypoint, to: share.appendingPathComponent(ProvisionScript.entrypointName))
-            if !recipe.script.isEmpty {
-                try write(recipe.script, to: share.appendingPathComponent(ProvisionScript.customScriptName))
-            }
+            let restoreImage = isMac && base == nil ? try await downloadMacOS(for: recipe, name: name) : nil
+            try writeShare(share, recipe: recipe, runnerVersion: runnerVersion, arch: environment.arch)
 
+            // Memory: on a 16 GB Mac a job and a build do not fit together, so the build waits.
+            let memory = isMac ? min(Self.macBuildMemory, max(environment.memoryBytes, 4 * .gibibyte)) : Self.buildMemory
+            while !(await hooks.reserve(memory, environment.os)) {
+                update(name, .waitingForMemory, "Waiting for running jobs to finish")
+                try await sleep(.seconds(10))
+            }
+            try Task.checkCancellation()
+
+            var macOS = base
+            if let restoreImage { macOS = try await install(restoreImage, for: name, in: work, memory: memory, logFile: logFile) }
             try Task.checkCancellation()
             update(name, .building, "Building the image")
             log("building the \(name) image")
             let request = ProvisionRequest(
-                name: "homerun-build-\(name)", baseImage: recipe.baseImage, shareDirectory: share.path,
-                script: ProvisionScript.scriptName, output: output.path,
+                name: "homerun-build-\(name)", os: environment.os, baseImage: macOS?.path ?? recipe.baseImage,
+                shareDirectory: share.path, script: ProvisionScript.scriptName, output: output.path,
                 vmDirectory: work.appendingPathComponent("vm").path, kernel: paths.kernel.path,
-                initfs: paths.initfs.path, store: paths.store.path, cpus: Self.buildCPUs, memoryBytes: Self.buildMemory,
+                initfs: paths.initfs.path, store: paths.store.path, cpus: Self.buildCPUs, memoryBytes: memory,
                 arch: environment.arch)
             let code = try await backend.provision(request) { text in
                 logFile.write(Data(text.utf8))
@@ -274,21 +291,25 @@ public actor ImageBuilder {
             guard code == 0 else {
                 let step = buildLog.steps.first { $0.state == .failed }?.name ?? "setup"
                 log("the \(name) image build failed in \(step) (exit \(code))")
+                try? fm.removeItem(at: work)
                 await hooks.release()
                 return finish(name, .failed, "“\(step)” failed (exit \(code)). The previous image keeps serving.", steps: buildLog.steps)
             }
 
             let built = BuiltImage(recipe: recipe, runnerVersion: runnerVersion, builtAt: now(),
-                                   allocatedBytes: backend.allocatedBytes(of: output.path))
-            let environments = try await hooks.finished(name, output.path, built)
-            keepOutput = true
+                                   allocatedBytes: backend.allocatedBytes(of: output.path), macOSVersion: macOS?.version)
+            try fm.moveItem(at: output, to: image)
+            let environments: [RunnerEnvironment]
+            do { environments = try await hooks.finished(name, image.path, built) } catch {
+                try? fm.removeItem(at: image)
+                throw error
+            }
             removeUnusedDownloads(environments, justUsed: Set(downloads.map(\.fileName)))
             try? fm.removeItem(at: work)
             await hooks.release()
-            log("the \(name) image is ready: \(output.lastPathComponent)")
+            log("the \(name) image is ready: \(image.lastPathComponent)")
             finish(name, .succeeded, "Ready. New jobs use it; running jobs finish on the old image.", steps: buildLog.steps)
         } catch {
-            if !keepOutput { try? FileManager.default.removeItem(at: output) }
             try? FileManager.default.removeItem(at: work)
             await hooks.release()
             if Task.isCancelled || error is CancellationError {
@@ -301,6 +322,90 @@ public actor ImageBuilder {
         }
     }
 
+    private func download(_ item: ProvisionDownload, for name: String) async throws {
+        try Task.checkCancellation()
+        update(name, .downloading, item.title, progress: 0)
+        try await backend.download(item, into: paths.downloads) { fraction in Task { await self.setProgress(name, fraction) } }
+    }
+
+    /// The script and files the build VM mounts, next to the downloads.
+    private func writeShare(_ share: URL, recipe: EnvironmentRecipe, runnerVersion: String, arch: RunnerArch) throws {
+        let fm = FileManager.default
+        let script: String
+        if let mac = recipe.macOS {
+            script = MacProvisionScript.render(recipe, runnerVersion: runnerVersion)
+            try fm.copyItem(at: paths.guestAgent, to: share.appendingPathComponent(MacProvisionScript.guestAgentName))
+            if let xcode = mac.xcode {
+                guard fm.fileExists(atPath: xcode) else {
+                    throw HomerunError.host("\(URL(fileURLWithPath: xcode).lastPathComponent) is gone; choose the Xcode archive again")
+                }
+                try fm.copyItem(at: URL(fileURLWithPath: xcode), to: share.appendingPathComponent(MacProvisionScript.xcodeName))
+            }
+        } else {
+            script = ProvisionScript.render(recipe, runnerVersion: runnerVersion, arch: arch)
+            try write(ProvisionScript.entrypoint, to: share.appendingPathComponent(ProvisionScript.entrypointName))
+        }
+        try write(script, to: share.appendingPathComponent(ProvisionScript.scriptName))
+        if !recipe.script.isEmpty {
+            try write(recipe.script, to: share.appendingPathComponent(ProvisionScript.customScriptName))
+        }
+    }
+
+    // MARK: macOS
+
+    private func bases() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: paths.images.path)) ?? []).map { paths.images.appendingPathComponent($0).path }
+    }
+
+    private func base(for recipe: EnvironmentRecipe) -> MacBaseImage? {
+        MacBaseImage.best(of: bases(), minimum: recipe.macOS?.minimumMacOS)
+    }
+
+    /// Downloads the newest macOS (about 25 GB; an interrupted download continues next time).
+    private func downloadMacOS(for recipe: EnvironmentRecipe, name: String) async throws -> MacRestoreImage {
+        update(name, .downloading, "Finding the newest macOS")
+        let latest = try await backend.latestMacOS()
+        if let minimum = recipe.macOS?.minimumMacOS, !MacBaseImage.isVersion(latest.version, atLeast: minimum) {
+            throw HomerunError.host("the newest macOS Apple offers for this Mac is \(latest.version), not \(minimum)")
+        }
+        guard MacBaseImage.isVersion(latest.version, atLeast: "\(MacRecipe.requiredHostVersion)") else {
+            throw HomerunError.host("Apple offers macOS \(latest.version) for this Mac, and macOS images need \(MacRecipe.requiredHostVersion) or later")
+        }
+        try await download(ProvisionDownload(fileName: latest.fileName, url: latest.url,
+                                             title: "macOS \(latest.version) (about 25 GB, once per macOS version)"), for: name)
+        return latest
+    }
+
+    /// Installs the downloaded macOS into the base image that every later build clones, then
+    /// deletes the download and older bases.
+    private func install(_ restoreImage: MacRestoreImage, for name: String, in work: URL, memory: UInt64,
+                         logFile: FileHandle) async throws -> MacBaseImage {
+        let fm = FileManager.default
+        update(name, .installing, "macOS \(restoreImage.version)", progress: 0)
+        log("installing macOS \(restoreImage.version) (\(restoreImage.build))")
+        let download = paths.downloads.appendingPathComponent(restoreImage.fileName)
+        let folder = work.appendingPathComponent(restoreImage.baseName)
+        let code = try await backend.installMacOS(MacInstallRequest(
+            restoreImage: download.path, output: folder.path, cpus: Self.buildCPUs, memoryBytes: memory)) { text in
+            logFile.write(Data(text.utf8))
+            if let fraction = MacInstallRequest.progress(in: text) { Task { await self.setProgress(name, fraction) } }
+        }
+        try Task.checkCancellation()
+        guard code == 0 else {
+            // Perhaps a damaged download; the next try gets a new one.
+            try? fm.removeItem(at: download)
+            throw HomerunError.host("macOS \(restoreImage.version) could not be installed (exit \(code)); see the build log")
+        }
+        let older = bases().compactMap(MacBaseImage.init)
+        let path = paths.images.appendingPathComponent(restoreImage.baseName)
+        try? fm.removeItem(at: path)
+        try fm.moveItem(at: folder, to: path)
+        for base in older where base.path != path.path { try? fm.removeItem(atPath: base.path) }
+        try? fm.removeItem(at: download)
+        guard let base = MacBaseImage(path: path.path) else { throw HomerunError.host("unexpected macOS version \(restoreImage.version)") }
+        return base
+    }
+
     private func write(_ text: String, to url: URL) throws {
         guard FileManager.default.createFile(atPath: url.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o755]) else {
             throw HomerunError.host("cannot write \(url.path)")
@@ -311,13 +416,15 @@ public actor ImageBuilder {
     /// toolchain download is about 1 GB.
     private func removeUnusedDownloads(_ environments: [RunnerEnvironment], justUsed: Set<String>) {
         var keep = justUsed
+        let usesMacOS = environments.contains { $0.os == .macOS }
         for environment in environments {
             guard let recipe = environment.recipe else { continue }
             let runner = environment.built?.runnerVersion ?? recipe.runnerVersion ?? ""
             keep.formUnion(ProvisionScript.downloads(for: recipe, runnerVersion: runner, arch: environment.arch).map(\.fileName))
         }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: paths.downloads.path)) ?? []
-        for file in files where !keep.contains(file) {
+        // A macOS download that was interrupted continues in the next build.
+        for file in files where !keep.contains(file) && !(usesMacOS && file.contains(".ipsw")) {
             try? FileManager.default.removeItem(at: paths.downloads.appendingPathComponent(file))
         }
     }

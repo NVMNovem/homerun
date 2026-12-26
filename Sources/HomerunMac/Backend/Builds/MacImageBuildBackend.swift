@@ -48,7 +48,29 @@ public struct MacImageBuildBackend: ImageBuildBackend {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent(item.fileName)
         if FileManager.default.fileExists(atPath: destination.path) { progress(1); return }
-        try await Self.fetch(item.url, to: destination, progress: progress, log: log)
+        if destination.pathExtension == "ipsw" {
+            try await LargeDownload(item.url, to: destination, progress: progress, log: log).run()
+        } else {
+            try await Self.fetch(item.url, to: destination, progress: progress, log: log)
+        }
+    }
+
+    public var macOSBuildProblem: String? {
+        MacRecipe.hostProblem(macOSMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+    }
+
+    public func latestMacOS() async throws -> MacRestoreImage {
+        let answer = OutputBox()
+        let code = try await host.runHelper("macos-latest", request: [String](), output: answer.append)
+        let line = answer.text.split(separator: "\n").last { $0.hasPrefix("{") }
+        guard code == 0, let line, let image = try? JSONDecoder().decode(MacRestoreImage.self, from: Data(line.utf8)) else {
+            throw HomerunError.host("Apple did not say which macOS is the newest: \(answer.text.trimmingCharacters(in: .whitespacesAndNewlines))")
+        }
+        return image
+    }
+
+    public func installMacOS(_ request: MacInstallRequest, output: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+        try await host.runHelper("macos-install", request: request, output: output)
     }
 
     public func ensureKernel(progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -91,8 +113,11 @@ public struct MacImageBuildBackend: ImageBuildBackend {
     }
 
     public func allocatedBytes(of path: String) -> UInt64 {
-        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.totalFileAllocatedSizeKey])
-        return UInt64(values?.totalFileAllocatedSize ?? 0)
+        let url = URL(fileURLWithPath: path)
+        let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [url]
+        return files.reduce(0) { sum, file in
+            sum + UInt64((try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
+        }
     }
 
     // MARK: Downloads
@@ -142,6 +167,14 @@ public struct MacImageBuildBackend: ImageBuildBackend {
         while let chunk = try handle.read(upToCount: 4 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// Collects a helper's output.
+private final class OutputBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var collected = ""
+    var text: String { lock.withLock { collected } }
+    @Sendable func append(_ text: String) { lock.withLock { collected += text } }
 }
 
 /// Reports a download task's progress every half second.
