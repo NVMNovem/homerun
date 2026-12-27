@@ -150,10 +150,11 @@ Images nothing uses any more are deleted. Jobs do not start while less than 10 G
 
 Homerun ships skills that teach an agent to install it, connect GitHub, move workflows and find out
 why a job waits, and an MCP server (`homerun mcp`) to read and steer the Homerun on this Mac. In
-Claude Code:
+Claude Code, in Terminal:
 
-```text
-/plugin install homerun --marketplace NVMNovem/homerun
+```bash
+claude plugin marketplace add NVMNovem/homerun
+claude plugin install homerun@homerun
 ```
 
 Other clients, the list of tools and what they can never do are in [Docs/MCP.md](Docs/MCP.md). The
