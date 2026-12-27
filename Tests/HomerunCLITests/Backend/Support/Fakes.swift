@@ -18,7 +18,13 @@ actor FakeAgent: AgentConnection {
     struct Unreachable: Error {}
     func status() async throws -> RunnerPoolStatus { guard reachable else { throw Unreachable() }; return current }
     func start() async throws { started += 1 }
-    func stop(drain: Bool) async throws { stops.append(drain) }
+    /// Stopping waits this long, as for a running job.
+    var stopDelay: Duration = .zero
+    func setStopDelay(_ d: Duration) { stopDelay = d }
+    func stop(drain: Bool) async throws {
+        stops.append(drain)
+        try await Task.sleep(for: stopDelay)
+    }
     func configuration() async throws -> PoolConfiguration? { stored }
     func setConfiguration(_ configuration: PoolConfiguration) async throws { stored = configuration }
     func setToken(_ token: Redacted<String>) async throws { tokens.append(token.value) }
@@ -45,9 +51,18 @@ actor FakeAgent: AgentConnection {
         guard reachable else { throw Unreachable() }
         return facts
     }
-    func logs(runner: String?, lines: Int) async throws -> String { "log \(runner ?? "agent") \(lines)" }
+    var logText: String?
+    func setLogText(_ t: String?) { logText = t }
+    func logs(runner: String?, lines: Int) async throws -> String { logText ?? "log \(runner ?? "agent") \(lines)" }
     private(set) var builds: [String] = []
     func buildImage(environment: String) async throws { builds.append(environment) }
+    /// What GitHub access lists; nil: it cannot list anything.
+    var repositoryChoices: [RepositoryChoice]?
+    func setRepositoryChoices(_ r: [RepositoryChoice]?) { repositoryChoices = r }
+    func repositories(owner: String) async throws -> [RepositoryChoice] {
+        guard let repositoryChoices else { throw HomerunError.noCredentials }
+        return repositoryChoices.filter { $0.fullName.hasPrefix(owner + "/") }
+    }
     func cancelImageBuild(environment: String) async throws {}
     func installKernel() async throws {}
 }

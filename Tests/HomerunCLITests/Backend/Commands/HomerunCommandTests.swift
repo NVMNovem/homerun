@@ -44,7 +44,9 @@ import Testing
     @Test func everyCommandParses() throws {
         for args in [["status"], ["status", "--json"], ["start"], ["stop"], ["stop", "--now"], ["doctor"],
                      ["logs"], ["logs", "homerun-a-1", "-n", "20"], ["environments"], ["environments", "add-macos"], ["token", "set"],
-                     ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"], ["agent", "reset"]] {
+                     ["sign-in"], ["sign-in", "--service", "https://homerun.example.com"], ["sign-out"], ["agent", "reset"],
+                     ["environments", "add", "server", "--swift", "6.2.4", "--package", "jq"], ["environments", "build", "default"],
+                     ["environments", "change", "default", "--memory-gb", "6"], ["mcp"]] {
             _ = try HomerunCommand.parseAsRoot(args)
         }
     }
@@ -283,5 +285,46 @@ extension HomerunCommandTests {
         #expect(added.recipe?.macOS == MacRecipe(homebrewPackages: ["swiftlint"]))
         #expect(output.text.contains("runs-on: [self-hosted, homerun-macos]"))
         await #expect(throws: (any Error).self) { try await run(["environments", "add-macos"]) }
+    }
+
+    @Test func environmentsAreAddedChangedAndRebuilt() async throws {
+        let recipe = EnvironmentRecipe(swiftVersions: ["6.2.4"], aptPackages: ["jq"], script: "echo hi")
+        let standard = RunnerEnvironment(name: "default", rootfs: "/img/default.ext4", recipe: recipe)
+        await agent.setStored(PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [standard]))
+        await agent.setFacts(SystemFacts(memoryBytes: 32 * .gibibyte))
+
+        try await run(["environments", "add", "server", "--swift", "6.3", "--package", "postgresql", "--memory-gb", "6"])
+        let added = try #require(await agent.stored?.environments.last)
+        #expect(added.name == "server" && !added.isDefault && added.memoryBytes == 6 * .gibibyte)
+        #expect(added.recipe == EnvironmentRecipe(swiftVersions: ["6.3"], aptPackages: ["postgresql"]))
+        #expect(output.text.contains("runs-on: [self-hosted, homerun-server]"))
+        await #expect(throws: ExitCode.failure) { try await run(["environments", "add", "server"]) }
+        await #expect(throws: ExitCode.failure) { try await run(["environments", "add", "db", "--package", "docker.io"]) }
+
+        // Only what is given changes.
+        try await run(["environments", "change", "default", "--swift", "6.2.4", "--swift", "6.3"])
+        let changed = try #require(await agent.stored?.environments.first)
+        #expect(changed.recipe == EnvironmentRecipe(swiftVersions: ["6.2.4", "6.3"], aptPackages: ["jq"], script: "echo hi"))
+        #expect(changed.rootfs == "/img/default.ext4" && changed.isDefault)
+        #expect(output.text.contains("Adds Swift 6.3"))
+        try await run(["environments", "change", "default", "--cpus", "2"])
+        #expect(output.text.contains("The image stays as it is."))
+        await #expect(throws: ExitCode.failure) { try await run(["environments", "change", "nope", "--cpus", "2"]) }
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["environments", "change", "default"]) }
+
+        try await run(["environments", "build", "default"])
+        #expect(await agent.builds == ["default"])
+    }
+
+    @Test func checkWorkflowKnowsThisMacsLabelsAndFailsOnlyOnErrors() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wf-\(UUID().uuidString).yml")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "jobs:\n  test:\n    runs-on: [self-hosted, homerun-gpu]\n".write(to: file, atomically: true, encoding: .utf8)
+        await agent.setStored(PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [RunnerEnvironment(name: "default", rootfs: "/i")]))
+        try await run(["check-workflow", file.path])
+        #expect(output.text.contains("warning: test asks for [self-hosted, homerun-gpu]"))
+        await agent.setRepositoryChoices([RepositoryChoice(fullName: "vdk/site", isPrivate: false)])
+        await #expect(throws: ExitCode.failure) { try await run(["check-workflow", file.path, "--repo", "vdk/site"]) }
+        #expect(output.text.contains("error: The repository is public."))
     }
 }
