@@ -57,6 +57,57 @@ import Testing
         #expect(WorkflowCheck.unsupportedJobs(in: "name: x\non: push\n").isEmpty)
     }
 
+    // MARK: The whole check
+
+    let served = WorkflowCheck.Context(configuration: PoolConfiguration(
+        scope: .repositories(["vdk/app"]), environments: [RunnerEnvironment(name: "default", rootfs: "/i")]))
+
+    func severities(_ yaml: String, _ context: WorkflowCheck.Context) -> [WorkflowCheck.Problem.Severity] {
+        WorkflowCheck.problems(in: yaml, context: context).map(\.severity)
+    }
+
+    @Test func labelsNoRunnerHasAreFoundInEveryWayToWriteThem() {
+        for runsOn in ["[self-hosted, homerun-gpu]", "homerun-gpu", "\"homerun-gpu\"", "[self-hosted, homerun, X64]",
+                       "\n      - self-hosted\n      - homerun-gpu", "\n    - self-hosted\n    - homerun-gpu",
+                       "\n      group: mini\n      labels: [self-hosted, homerun-gpu]"] {
+            let yaml = "jobs:\n  a:\n    runs-on: \(runsOn)\n    steps: []\n"
+            #expect(severities(yaml, served) == [.warning, .note], "\(runsOn)")
+            // Nothing known about this Mac: nothing to say about its labels.
+            #expect(severities(yaml, WorkflowCheck.Context()) == [.note], "\(runsOn)")
+        }
+        #expect(severities("jobs:\n  a:\n    runs-on: [Self-Hosted, homerun, linux]\n", served) == [.note])
+        #expect(severities("jobs:\n  a:\n    runs-on: ubuntu-latest\n  b:\n    runs-on: [self-hosted, gpu]\n", served).isEmpty)
+    }
+
+    @Test func aMissingFallbackIsANoteAndRoutingMustBeTurnedOn() {
+        let variable = "jobs:\n  a:\n    runs-on: ${{ vars.HOMERUN_RUNNER || 'ubuntu-24.04' }}\n"
+        let route = """
+            jobs:
+              route:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: NVMNovem/homerun-route@1
+              a:
+                needs: route
+                runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
+            """
+        #expect(severities(variable, served) == [.warning])
+        #expect(severities(route, served) == [.warning])
+        #expect(severities("jobs:\n  a:\n    runs-on: ${{ vars.HOMERUN_RUNNER }}\n", WorkflowCheck.Context()) == [.warning])
+        var on = PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [RunnerEnvironment(name: "default", rootfs: "/i")])
+        on.fallbackVariable = FallbackVariable()
+        on.heartbeatVariable = HeartbeatVariable()
+        #expect(severities(variable, .init(configuration: on)).isEmpty)
+        #expect(severities(route, .init(configuration: on)).isEmpty)
+    }
+
+    @Test func aPublicRepositoryIsAnErrorOnlyWhenJobsGoToHomerun() {
+        let isPublic = WorkflowCheck.Context(repositoryIsPublic: true)
+        #expect(severities("jobs:\n  a:\n    runs-on: [self-hosted, homerun]\n", isPublic) == [.error, .note])
+        #expect(severities("jobs:\n  a:\n    runs-on: ubuntu-latest\n", isPublic).isEmpty)
+        #expect(severities("jobs:\r\n  a:\r\n    runs-on: homerun\r\n    container: x\r\n", WorkflowCheck.Context()) == [.error, .note])
+    }
+
     @Test func containerRuntimesAreRefusedAsPackages() {
         #expect(EnvironmentRecipe(aptPackages: ["docker.io"]).problem?.contains("container runtime") == true)
         #expect(EnvironmentRecipe(aptPackages: ["podman"]).problem != nil)

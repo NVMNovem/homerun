@@ -5,12 +5,12 @@ import HomerunCore
 struct Environments: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Environments and their image builds.",
-        subcommands: [EnvironmentsList.self, EnvironmentsAddMac.self], defaultSubcommand: EnvironmentsList.self)
+        subcommands: [EnvironmentsList.self, EnvironmentsAdd.self, EnvironmentsAddMac.self, EnvironmentsChange.self, EnvironmentsBuild.self], defaultSubcommand: EnvironmentsList.self)
 }
 
 struct EnvironmentsList: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "list", abstract: "List environments and their image builds (change them in the Homerun app).")
+        commandName: "list", abstract: "List environments and their image builds.")
 
     func run() async throws {
         let env = CLIEnvironment.current
@@ -39,6 +39,125 @@ struct EnvironmentsList: AsyncParsableCommand {
             }
         }
     }
+}
+
+/// What `environments add` and `environments change` share.
+struct EnvironmentOptions: ParsableArguments {
+    @Option(help: "Swift toolchain. Repeat for more.") var swift: [String] = []
+    @Option(name: .customLong("default-swift"), help: "The toolchain on PATH (default: the newest).") var defaultSwift: String?
+    @Option(name: .customLong("package"), help: "Ubuntu package to install (macOS: Homebrew). Repeat for more.") var packages: [String] = []
+    @Option(help: "File with your own setup steps, run as root while the image is built.") var script: String?
+    @Option(help: "Virtual CPUs per VM.") var cpus: Int?
+    @Option(name: .customLong("memory-gb"), help: "Memory per VM in GB.") var memoryGB: Int?
+
+    var isEmpty: Bool {
+        swift.isEmpty && defaultSwift == nil && packages.isEmpty && script == nil && cpus == nil && memoryGB == nil
+    }
+
+    /// Puts what was given into `draft`; the rest of it stays.
+    func apply(to draft: inout EnvironmentDraft) throws {
+        if !swift.isEmpty { draft.swiftVersions = Set(swift) }
+        if let defaultSwift {
+            guard draft.swiftVersions.contains(defaultSwift) else {
+                throw fail("the default Swift \(defaultSwift) is not one of the toolchains (\(draft.swiftVersions.sorted(by: SwiftVersion.isOrderedBefore).joined(separator: ", ")))")
+            }
+            draft.defaultSwift = defaultSwift
+        }
+        if !packages.isEmpty { draft.packages = packages.joined(separator: " ") }
+        if let script {
+            guard let text = try? String(contentsOfFile: (script as NSString).expandingTildeInPath, encoding: .utf8) else { throw fail("cannot read \(script)") }
+            draft.script = text
+        }
+        if let cpus { draft.cpus = cpus }
+        if let memoryGB { draft.memoryGB = memoryGB }
+    }
+}
+
+struct EnvironmentsAdd: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "add",
+        abstract: "Add a Linux environment and build its image.",
+        discussion: "homerun environments add server --swift 6.2.4 --package postgresql --package libpq-dev")
+
+    @Argument(help: "Name; jobs pick the environment with the label homerun-<name>.") var name: String
+    @OptionGroup var options: EnvironmentOptions
+    @Flag(help: "Run Intel (amd64) Linux through Rosetta, about 3 to 4 times slower.") var x64 = false
+
+    func run() async throws {
+        let env = CLIEnvironment.current
+        let (configuration, budget) = try await setUp(env)
+        var draft = EnvironmentDraft(budget: budget, swift: SwiftRelease.fallback.version)
+        draft.name = name
+        if x64 { draft.arch = .x64 }
+        try options.apply(to: &draft)
+        try await save(draft, in: configuration, budget: budget, env)
+        env.output.line("Building the \(name) image in the background; follow it with `homerun environments` and `homerun logs \(ImageBuild.logName(name))`.")
+        env.output.line("Jobs pick it with: runs-on: [self-hosted, homerun-\(name)]")
+    }
+}
+
+struct EnvironmentsChange: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "change",
+        abstract: "Change an environment; its image is built again when what is in it changes.",
+        discussion: """
+            homerun environments change default --swift 6.2.4 --swift 6.3
+            What you give replaces what was there (all toolchains, all packages, the whole script); the
+            rest stays. Jobs keep using the old image until the new one is ready.
+            """)
+
+    @Argument(help: "The environment's name.") var name: String
+    @OptionGroup var options: EnvironmentOptions
+
+    func validate() throws {
+        if options.isEmpty { throw ValidationError("Say what to change, for example --swift 6.2.4.") }
+    }
+
+    func run() async throws {
+        let env = CLIEnvironment.current
+        let (configuration, budget) = try await setUp(env)
+        guard let environment = configuration.environments.first(where: { $0.name == name }) else { throw fail("there is no environment \(name)") }
+        guard let recipe = environment.recipe else {
+            throw fail("the \(name) image was made outside Homerun, so Homerun cannot change it")
+        }
+        var draft = EnvironmentDraft(environment)
+        if environment.os == .macOS && !options.swift.isEmpty { throw fail("a macOS environment gets Swift from Xcode or the Command Line Tools") }
+        // Toolchains that no longer hold the old default fall back to the newest one.
+        try options.apply(to: &draft)
+        try await save(draft, in: configuration, budget: budget, env)
+        let changes = draft.recipe == recipe ? [] : draft.recipe.changes(from: recipe)
+        for change in changes { env.output.line(change) }
+        env.output.line(changes.isEmpty ? "Changed. The image stays as it is."
+            : "Building the \(name) image again in the background; follow it with `homerun environments` and `homerun logs \(ImageBuild.logName(name))`.")
+    }
+}
+
+struct EnvironmentsBuild: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "build", abstract: "Build an environment's image again, from the same recipe.")
+
+    @Argument(help: "The environment's name.") var name: String
+
+    func run() async throws {
+        let env = CLIEnvironment.current
+        do { try await env.connection.buildImage(environment: name) } catch { throw fail("\(error)") }
+        env.output.line("Building the \(name) image in the background; follow it with `homerun environments` and `homerun logs \(ImageBuild.logName(name))`.")
+    }
+}
+
+/// What is set up on this Mac, to change an environment in.
+private func setUp(_ env: CLIEnvironment) async throws -> (PoolConfiguration, MemoryBudget) {
+    guard let configuration = try await env.connection.configuration() else {
+        throw fail("nothing is set up yet. Run `homerun setup`.")
+    }
+    return (configuration, MemoryBudget(installedBytes: try await env.connection.systemFacts().memoryBytes))
+}
+
+private func save(_ draft: EnvironmentDraft, in configuration: PoolConfiguration, budget: MemoryBudget, _ env: CLIEnvironment) async throws {
+    if let problem = draft.problem(existing: configuration.environments, budget: budget) ?? ConfigurationFile.problem(in: draft.apply(to: configuration)) {
+        throw fail(problem)
+    }
+    do { try await env.connection.setConfiguration(draft.apply(to: configuration)) } catch { throw fail("\(error)") }
 }
 
 /// For Macs without a screen; the app's Environments screen does the same.

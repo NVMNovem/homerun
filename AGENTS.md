@@ -23,6 +23,10 @@ the source tree as `<Module>Tests`.
   VMs). Never Docker, Podman, Colima or any other container runtime for runners or jobs; job
   `container:` and `services:` stay unsupported. (homerun-service's Dockerfile only hosts the
   service and is a separate matter.)
+- **AI agents get no credentials.** `homerun mcp` (`MCPTool`) has no tool that reads or sets a
+  credential, allows a public repository or weakens isolation, and everything it answers goes through
+  `SecretScrubber`. The skills in `skills/` never ask for a token and change workflows only through a
+  pull request. When a command changes, change the skills with it (`SkillsTests` parses their commands).
 - **No `Manager` suffix** on core types. No crash upload.
 - Containerization is pinned exactly (its API is only stable within a minor version).
 - **Web pages are built with [swift-web-ui](https://github.com/NVMNovem/swift-web-ui).** Any

@@ -59,6 +59,9 @@ jobs:
         run: |
           .build/Homerun.app/Contents/MacOS/homerun --help
           .build/Homerun.app/Contents/MacOS/homerun --version | grep "Homerun ${{ steps.version.outputs.version }} (build ${{ github.run_number }}"
+          # The MCP server answers without the agent, and stops when its input ends.
+          echo '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}' \
+            | .build/Homerun.app/Contents/MacOS/homerun mcp | grep '"supportedVersions"'
           set +e
           out=$(.build/Homerun.app/Contents/MacOS/homerun doctor 2>&1); code=$?
           echo "$out"

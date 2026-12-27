@@ -1,0 +1,12 @@
+{
+  "name": "homerun",
+  "description": "Homerun: self-hosted GitHub Actions runners on your Mac.",
+  "owner": { "name": "Novem", "url": "https://github.com/NVMNovem" },
+  "plugins": [
+    {
+      "name": "homerun",
+      "source": "./",
+      "description": "Skills and an MCP server to set up and run Homerun on an Apple silicon Mac."
+    }
+  ]
+}

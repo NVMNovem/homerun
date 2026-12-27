@@ -1,0 +1,19 @@
+{
+  "name": "homerun",
+  "displayName": "Homerun",
+  "description": "Set up and run Homerun: self-hosted GitHub Actions runners on an Apple silicon Mac, one fresh VM per job.",
+  "author": { "name": "Novem", "url": "https://github.com/NVMNovem" },
+  "homepage": "https://github.com/NVMNovem/homerun",
+  "repository": "https://github.com/NVMNovem/homerun",
+  "license": "Apache-2.0",
+  "keywords": ["github-actions", "self-hosted-runner", "macos", "ci", "swift"],
+  "mcpServers": {
+    "homerun": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "PATH=\"$HOME/.local/bin:$HOME/Applications/Homerun.app/Contents/MacOS:/Applications/Homerun.app/Contents/MacOS:$PATH\"; export PATH; exec homerun mcp"
+      ]
+    }
+  }
+}

@@ -47,7 +47,8 @@ Requires an Apple silicon Mac on macOS 26; macOS jobs need macOS 27.
 - **No Docker in jobs.** `container:`, `services:` and Docker actions fail at once with a message
   that says why (the VM's `docker` is a stub). Put the tools a job needs in an environment's packages
   or script instead, and start a database from a step (`sudo service postgresql start`).
-  `homerun check-workflow .github/workflows/*.yml` finds such jobs before you push. Container
+  `homerun check-workflow .github/workflows/*.yml` finds such jobs before you push, and labels no
+  runner of this Mac has. Container
   runtimes (`docker.io`, `podman`, …) are refused as packages.
 
 Linux runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`. macOS runners carry
@@ -137,11 +138,26 @@ notarized yet. `homerun --version` and Settings, About show which version, build
 Homerun downloads the Linux kernel (Kata Containers' guest kernel, checksummed) and builds each
 environment's image on the Mac: stock Ubuntu 24.04, the GitHub runner and the Swift toolchains you
 pick, plus your own packages and script, in a build VM. New jobs switch to a new image when it is
-ready; running jobs finish on the old one. Once a day the agent checks for a newer GitHub runner and rebuilds the
+ready; running jobs finish on the old one. On a headless Mac, `homerun environments add`, `change` and
+`build` do what the app's Environments screen does. Once a day the agent checks for a newer GitHub runner and rebuilds the
 environments that follow the latest one; Environments says when a newer Swift patch release is out.
 Images nothing uses any more are deleted. Jobs do not start while less than 10 GB of disk is free
 (Linux builds need 25 GB); the app says why. To build from source instead:
 `Scripts/make-bundle.sh`, then use `.build/Homerun.app/Contents/MacOS/homerun`.
+
+## Set it up with an AI agent
+
+Homerun ships skills that teach an agent to install it, connect GitHub, move workflows and find out
+why a job waits, and an MCP server (`homerun mcp`) to read and steer the Homerun on this Mac. In
+Claude Code:
+
+```text
+/plugin install homerun --marketplace NVMNovem/homerun
+```
+
+Other clients, the list of tools and what they can never do are in [Docs/MCP.md](Docs/MCP.md). The
+skills are in [`skills/`](skills) and work in any agent that reads `SKILL.md`. No skill or tool asks
+for or sees a credential, and workflow changes always arrive as a pull request.
 
 ## Layout
 

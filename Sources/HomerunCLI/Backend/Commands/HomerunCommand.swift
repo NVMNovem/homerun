@@ -2,15 +2,14 @@ import ArgumentParser
 import Foundation
 import HomerunCore
 
-/// `homerun`: the command line tool for Homerun. Everything goes through the agent; environments
-/// are read-only here because images are managed in the app.
+/// `homerun`: the command line tool for Homerun. Everything goes through the agent.
 public struct HomerunCommand: AsyncParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "homerun",
         abstract: "Self-hosted GitHub Actions runners on this Mac, one fresh VM per job.",
         version: BuildInfo.current.description,
         subcommands: [Setup.self, SignIn.self, SignOut.self, Token.self, Status.self, Start.self, Stop.self, Doctor.self, Logs.self, Agent.self, Route.self, CheckWorkflow.self,
-                      Environments.self])
+                      Environments.self, MCP.self])
 
     public init() {}
 }
