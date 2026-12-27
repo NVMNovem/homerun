@@ -23,7 +23,8 @@ public enum MacSystemFacts {
             agentReachable: false,
             credential: .none,
             onBattery: onBattery,
-            rosettaInstalled: fm.fileExists(atPath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime"))
+            rosettaInstalled: fm.fileExists(atPath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime"),
+            batteryPercent: batteryPercent)
     }
 
     public static var performanceCores: Int { sysctlInt("hw.perflevel0.physicalcpu") ?? ProcessInfo.processInfo.activeProcessorCount }
@@ -38,5 +39,19 @@ public enum MacSystemFacts {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
         return (type as String) == kIOPMBatteryPowerKey
+    }
+
+    /// Charge of the built-in battery, 0 to 100; nil on a Mac without one.
+    public static var batteryPercent: Int? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in sources {
+            guard let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  details[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let current = details[kIOPSCurrentCapacityKey] as? Int,
+                  let maximum = details[kIOPSMaxCapacityKey] as? Int, maximum > 0 else { continue }
+            return current * 100 / maximum
+        }
+        return nil
     }
 }

@@ -28,6 +28,20 @@ struct SettingsView: View {
                 .disabled(model.working)
             }
 
+            // Only a MacBook has a battery to choose about.
+            if let configuration = model.configuration, model.localFacts.batteryPercent != nil {
+                Section("Power") {
+                    Toggle(isOn: Binding(get: { configuration.servesOnBattery == true }, set: { model.setServesOnBattery($0) })) {
+                        VStack(alignment: .leading) {
+                            Text("Take jobs on battery")
+                            Text("Down to \(ServingPolicy.minimumBatteryPercent)% charge. The Mac stays awake while it serves, so the battery drains faster. With the lid closed or when the Mac is too hot, Homerun still pauses.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(model.working)
+                }
+            }
+
             if model.configuration != nil {
                 Section("Build cache") {
                     LabeledContent("Folder") {

@@ -22,11 +22,14 @@ public struct PoolConfiguration: Sendable, Equatable, Codable {
     /// Where the build caches live: a folder the person chose, such as one on an external APFS
     /// volume. Homerun keeps them in a `Homerun Cache` folder inside it. Nil: in Application Support.
     public var cacheDirectory: String?
+    /// Take new jobs on battery too, down to ``ServingPolicy/minimumBatteryPercent``. Nil: no.
+    public var servesOnBattery: Bool?
 
     public init(scope: RunnerScope, environments: [RunnerEnvironment], extraLabels: [String] = [],
                 idleRecycleSeconds: Int = 6 * 3600, pollSeconds: Int = 20,
                 publicRepositoryOverrides: [String] = [], fallbackVariable: FallbackVariable? = nil,
-                heartbeatVariable: HeartbeatVariable? = nil, cacheDirectory: String? = nil) {
+                heartbeatVariable: HeartbeatVariable? = nil, cacheDirectory: String? = nil,
+                servesOnBattery: Bool? = nil) {
         self.scope = scope
         self.environments = environments
         self.extraLabels = extraLabels
@@ -36,6 +39,7 @@ public struct PoolConfiguration: Sendable, Equatable, Codable {
         self.fallbackVariable = fallbackVariable
         self.heartbeatVariable = heartbeatVariable
         self.cacheDirectory = cacheDirectory
+        self.servesOnBattery = servesOnBattery
     }
 
     public var defaultEnvironment: RunnerEnvironment? {

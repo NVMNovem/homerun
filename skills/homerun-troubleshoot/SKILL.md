@@ -32,7 +32,7 @@ secret. A runner's log shows its connection and result; the output of the steps 
 | What you see | Cause and fix |
 |---|---|
 | `check-workflow` says no runner has the labels | A typo, or an environment that does not exist. Fix `runs-on`, or add the environment. |
-| `paused` in the status | On battery, asleep or too hot. It resumes by itself: plug in the Mac, open the lid. |
+| `paused` in the status | On battery, asleep or too hot. It resumes by itself: plug in the Mac, open the lid. To take jobs on battery too, down to 20%: `homerun battery on`. |
 | Not serving | `homerun start`. It says why when it cannot. |
 | All memory in use | Other jobs run first. Fewer GB per VM lets more run at once. |
 | Serving and idle, organisation | The repository is not allowed in the runner group, or the group is not the one in `homerun status`. |

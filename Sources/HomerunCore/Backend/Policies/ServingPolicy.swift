@@ -7,18 +7,33 @@ public enum ServingPolicy {
     public struct Decision: Sendable, Equatable {
         /// Why new jobs are not taken, for a person. Nil: serve.
         public var pauseReason: String?
-        /// Hold off idle sleep while serving: only on AC power and while not paused.
+        /// Hold off idle sleep while serving: only while not paused.
         public var keepAwake: Bool
 
         public var serves: Bool { pauseReason == nil }
     }
 
-    public static func decide(_ state: PowerState) -> Decision {
+    /// Below this charge a Mac on battery takes no new jobs, even when it may serve on battery.
+    public static let minimumBatteryPercent = 20
+
+    /// `servesOnBattery`: the person let this Mac take jobs on battery
+    /// (``PoolConfiguration/servesOnBattery``). An unknown charge counts as too low.
+    public static func decide(_ state: PowerState, servesOnBattery: Bool = false) -> Decision {
         if state.sleeping {
             return Decision(pauseReason: "The Mac is going to sleep.", keepAwake: false)
         }
         if state.onBattery {
-            return Decision(pauseReason: "On battery: Homerun takes jobs again when the Mac is plugged in.", keepAwake: false)
+            if !servesOnBattery {
+                return Decision(pauseReason: "On battery: Homerun takes jobs again when the Mac is plugged in.", keepAwake: false)
+            }
+            guard let percent = state.batteryPercent else {
+                return Decision(pauseReason: "On battery with an unknown charge: Homerun takes jobs again when the Mac is plugged in.",
+                                keepAwake: false)
+            }
+            if percent < minimumBatteryPercent {
+                return Decision(pauseReason: "The battery is below \(minimumBatteryPercent)%: Homerun takes jobs again when the Mac is plugged in.",
+                                keepAwake: false)
+            }
         }
         switch state.thermal {
         case .serious, .critical:

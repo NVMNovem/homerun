@@ -180,6 +180,22 @@ import Testing
         #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["route", "--os", "windows"]) }
     }
 
+    @Test func batteryShowsAndChangesOnlyThatSetting() async throws {
+        await #expect(throws: ExitCode.failure) { try await run(["battery", "on"]) }
+        #expect(output.errors.joined().contains("homerun setup"))
+        var stored = PoolConfiguration(scope: .repositories(["vdk/app"]), environments: [], extraLabels: ["x"])
+        await agent.setStored(stored)
+        try await run(["battery"])
+        #expect(output.text.contains("only when it is plugged in"))
+        try await run(["battery", "on"])
+        #expect(output.text.contains("on battery, down to 20%"))
+        stored.servesOnBattery = true
+        #expect(await agent.stored == stored)
+        try await run(["battery", "off"])
+        #expect(await agent.stored?.servesOnBattery == nil)
+        #expect(throws: (any Error).self) { try HomerunCommand.parseAsRoot(["battery", "maybe"]) }
+    }
+
     @Test func setupRefusesAMissingImageOrAVMThatDoesNotFit() async {
         await #expect(throws: ExitCode.failure) { try await run(["setup", "--repo", "a/b", "--image", "/nope.ext4"]) }
         await agent.setFacts(SystemFacts(memoryBytes: 16 * .gibibyte))

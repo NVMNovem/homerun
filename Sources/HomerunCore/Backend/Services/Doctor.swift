@@ -19,6 +19,10 @@ public struct SystemFacts: Sendable, Equatable, Codable {
     /// The Homerun service this Mac is signed in to, if any.
     public var serviceAccount: ServiceAccount?
     public var onBattery: Bool
+    /// Charge of the built-in battery; nil on a Mac without one (or from an older agent).
+    public var batteryPercent: Int?
+    /// This Mac may take jobs on battery (``PoolConfiguration/servesOnBattery``).
+    public var servesOnBattery: Bool?
     /// Which Homerun the agent is (``BuildInfo/description``); nil from an agent older than 0.0.3.
     public var agentBuild: String?
     /// The Homerun.app launchd runs the agent from; nil from an agent older than 0.0.3.
@@ -36,7 +40,9 @@ public struct SystemFacts: Sendable, Equatable, Codable {
                 configurationProblem: String? = nil, agentReachable: Bool = true, credential: Credential = .token,
                 tokenExpiresAt: Date? = nil, serviceAccount: ServiceAccount? = nil, onBattery: Bool = false,
                 agentBuild: String? = nil, agentBundle: String? = nil, rosettaInstalled: Bool? = nil,
-                needsRosetta: Bool? = nil) {
+                needsRosetta: Bool? = nil, batteryPercent: Int? = nil, servesOnBattery: Bool? = nil) {
+        self.batteryPercent = batteryPercent
+        self.servesOnBattery = servesOnBattery
         self.rosettaInstalled = rosettaInstalled
         self.needsRosetta = needsRosetta
         self.macOSMajorVersion = macOSMajorVersion
@@ -128,7 +134,11 @@ public enum Doctor {
             add("Rosetta", f.rosettaInstalled != false, "installed, for X64 environments",
                 "An X64 environment needs Rosetta. Install it: softwareupdate --install-rosetta")
         }
-        add("Power", !f.onBattery, "on AC power", "On battery: Homerun does not take new jobs.", warnOnly: true)
+        let pauseReason = ServingPolicy.decide(PowerState(onBattery: f.onBattery, batteryPercent: f.batteryPercent),
+                                               servesOnBattery: f.servesOnBattery == true).pauseReason
+        add("Power", pauseReason == nil,
+            f.onBattery ? "on battery (\(f.batteryPercent ?? 0)%), takes jobs down to \(ServingPolicy.minimumBatteryPercent)%" : "on AC power",
+            pauseReason ?? "", warnOnly: true)
         return checks
     }
 }

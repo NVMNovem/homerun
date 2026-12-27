@@ -62,6 +62,32 @@ final class MemoryCredentials: CredentialStore, @unchecked Sendable {
         #expect(await eventually { awake.calls == [true, false, true, false] })
     }
 
+    @Test func theBatterySettingAppliesAtOnceWithoutARestart() async throws {
+        let awake = AwakeLog()
+        let a = agent(awake: awake)
+        var changed = configuration
+        try await a.setConfiguration(changed)
+        await a.powerChanged(PowerState(onBattery: true, batteryPercent: 60))
+        try await a.start()
+        #expect(try await a.status().paused != nil)
+        changed.servesOnBattery = true
+        try await a.setConfiguration(changed)
+        #expect(try await a.status().paused == nil)
+        #expect(try await a.systemFacts().servesOnBattery == true)
+        #expect(awake.calls == [true])
+        #expect(await eventually { await host.machines.count == 1 })
+        await a.powerChanged(PowerState(onBattery: true, batteryPercent: 19))
+        #expect(try await a.status().paused?.contains("below 20%") == true)
+        await a.powerChanged(PowerState(onBattery: true, batteryPercent: 50))
+        #expect(try await a.status().paused == nil)
+        changed.servesOnBattery = nil
+        try await a.setConfiguration(changed)
+        #expect(try await a.status().paused?.contains("plugged in") == true)
+        // A restart would have released and taken the keep-awake once more.
+        #expect(awake.calls == [true, false, true, false])
+        try await a.stop(drain: false)
+    }
+
     var configuration: PoolConfiguration {
         PoolConfiguration(scope: .organization(name: "o", runnerGroupID: 3), environments: [environment()])
     }
