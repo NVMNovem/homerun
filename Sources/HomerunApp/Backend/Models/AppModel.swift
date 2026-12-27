@@ -330,6 +330,17 @@ final class AppModel {
         }
     }
 
+    // MARK: Power
+
+    /// Lets this Mac take jobs on battery, or not. Applies at once; running jobs always finish.
+    func setServesOnBattery(_ on: Bool) {
+        perform { [self] in
+            guard var configuration = try await connection.configuration() else { throw AppError("Choose what to serve first.") }
+            configuration.servesOnBattery = on ? true : nil
+            try await connection.setConfiguration(configuration)
+        }
+    }
+
     // MARK: Routing (M3.2, M3.7)
 
     /// Turns the routing variable and the heartbeat on or off. A running pool restarts after its

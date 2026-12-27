@@ -40,7 +40,8 @@ public final class PowerMonitor: @unchecked Sendable {
     public func start(_ handler: @escaping Handler) {
         queue.async { [self] in
             self.handler = handler
-            state = PowerState(onBattery: MacSystemFacts.onBattery, thermal: Self.thermal(), sleeping: false)
+            state = PowerState(onBattery: MacSystemFacts.onBattery, batteryPercent: MacSystemFacts.batteryPercent,
+                               thermal: Self.thermal(), sleeping: false)
             report()
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 15, repeating: 15)
@@ -55,7 +56,7 @@ public final class PowerMonitor: @unchecked Sendable {
         }
     }
 
-    /// Holds off idle sleep (not a closed lid or the Sleep menu) while serving on AC power.
+    /// Holds off idle sleep (not a closed lid or the Sleep menu) while serving.
     public func setKeepAwake(_ on: Bool) {
         queue.async { [self] in
             if on, assertion == 0 {
@@ -74,7 +75,8 @@ public final class PowerMonitor: @unchecked Sendable {
     }
 
     private func poll() {
-        let next = PowerState(onBattery: MacSystemFacts.onBattery, thermal: Self.thermal(), sleeping: state.sleeping)
+        let next = PowerState(onBattery: MacSystemFacts.onBattery, batteryPercent: MacSystemFacts.batteryPercent,
+                              thermal: Self.thermal(), sleeping: state.sleeping)
         guard next != state else { return }
         state = next
         report()
@@ -129,6 +131,7 @@ public final class PowerMonitor: @unchecked Sendable {
         case Self.systemHasPoweredOn:
             state.sleeping = false
             state.onBattery = MacSystemFacts.onBattery
+            state.batteryPercent = MacSystemFacts.batteryPercent
             state.thermal = Self.thermal()
             report()
         default:

@@ -92,6 +92,7 @@ public actor HomerunAgent: AgentConnection {
     private var tokenExpiry: Date?
     private var pendingSignIn: PendingSignIn?
     private var power = PowerState()
+    private var servingDecision = ServingPolicy.decide(PowerState())
     private var runnerUpdateTask: Task<Void, Never>?
     private var keepingAwake = false
 
@@ -137,8 +138,7 @@ public actor HomerunAgent: AgentConnection {
                               freeDiskBytes: { facts().freeDiskBytes })
         self.pool = pool
         lastProblem = nil
-        await pool.setPaused(ServingPolicy.decide(power).pauseReason)
-        applyKeepAwake()
+        await applyPower()
         deps.log("serving \(configuration.scope.targets.map(\.description).joined(separator: ", ")) via \(source == .token ? "token" : "Homerun service")")
         poolTask = Task { [weak self] in
             await pool.run()
@@ -157,9 +157,16 @@ public actor HomerunAgent: AgentConnection {
     /// the pool has paused or resumed, so a sleep notification can wait for the routing variable
     /// and heartbeat to say "away" before it lets the Mac sleep.
     public func powerChanged(_ state: PowerState) async {
-        let before = ServingPolicy.decide(power)
         power = state
-        let decision = ServingPolicy.decide(state)
+        await applyPower()
+    }
+
+    /// Pauses or resumes for the power state as it is and the battery setting as it is set now.
+    private func applyPower() async {
+        let servesOnBattery = ((try? deps.configurationFile.load()) ?? nil)?.servesOnBattery == true
+        let decision = ServingPolicy.decide(power, servesOnBattery: servesOnBattery)
+        let before = servingDecision
+        servingDecision = decision
         if decision.pauseReason != before.pauseReason {
             deps.log(decision.pauseReason.map { "power: \($0)" } ?? "power: taking jobs again")
         }
@@ -169,7 +176,7 @@ public actor HomerunAgent: AgentConnection {
 
     /// Keeps the Mac awake while a pool serves and the power state allows it.
     private func applyKeepAwake() {
-        let wanted = pool != nil && ServingPolicy.decide(power).keepAwake
+        let wanted = pool != nil && servingDecision.keepAwake
         guard wanted != keepingAwake else { return }
         keepingAwake = wanted
         deps.keepAwake(wanted)
@@ -197,6 +204,7 @@ public actor HomerunAgent: AgentConnection {
             }
         }
         try deps.configurationFile.save(configuration)
+        if configuration.servesOnBattery != previous?.servesOnBattery { await applyPower() }
         pruneImages(configuration.environments)
         pruneCaches(from: previous, to: configuration)
         // Environments that are new, have no image, or whose recipe changed get a build.
@@ -209,8 +217,9 @@ public actor HomerunAgent: AgentConnection {
         var same = configuration
         same.environments = previous?.environments ?? []
         same.cacheDirectory = previous?.cacheDirectory
+        same.servesOnBattery = previous?.servesOnBattery
         if let previous, same == previous {
-            // Only environments changed: the pool takes them as it runs, no restart.
+            // Only environments (or the cache folder or battery setting) changed: no restart.
             await pool.update(environments: configuration.environments)
         } else {
             // A running pool keeps its other settings; restart it. Running jobs finish first.
@@ -461,6 +470,7 @@ public actor HomerunAgent: AgentConnection {
         let configuration = try? deps.configurationFile.load()
         if let configuration {
             facts.configurationProblem = ConfigurationFile.problem(in: configuration)
+            facts.servesOnBattery = configuration.servesOnBattery
             facts.needsRosetta = configuration.environments.contains { $0.arch == .x64 }
             facts.environments = Dictionary(configuration.environments.map {
                 ($0.name, $0.hasImage && FileManager.default.fileExists(atPath: $0.rootfs))

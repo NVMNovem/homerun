@@ -22,6 +22,8 @@ import Testing
         #expect(outcome("GitHub access", SystemFacts(credential: .none)) == .failure)
         #expect(outcome("Agent", SystemFacts(agentReachable: false)) == .failure)
         #expect(outcome("Power", SystemFacts(onBattery: true)) == .warning)
+        #expect(outcome("Power", SystemFacts(onBattery: true, batteryPercent: 60, servesOnBattery: true)) == .ok)
+        #expect(outcome("Power", SystemFacts(onBattery: true, batteryPercent: 10, servesOnBattery: true)) == .warning)
         #expect(outcome("Configuration", SystemFacts(configurationProblem: "bad")) == .failure)
     }
 

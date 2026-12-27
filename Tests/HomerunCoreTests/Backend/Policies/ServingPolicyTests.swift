@@ -10,6 +10,20 @@ import Testing
         }
     }
 
+    @Test func servesOnBatteryDownToTwentyPercentWhenAllowed() {
+        func decide(_ percent: Int?, thermal: PowerState.Thermal = .nominal, sleeping: Bool = false) -> ServingPolicy.Decision {
+            ServingPolicy.decide(PowerState(onBattery: true, batteryPercent: percent, thermal: thermal, sleeping: sleeping),
+                                 servesOnBattery: true)
+        }
+        #expect(decide(100).serves && decide(20).serves && decide(20).keepAwake)
+        #expect(decide(19).pauseReason?.contains("below 20%") == true && !decide(19).keepAwake)
+        #expect(!decide(nil).serves)
+        #expect(!decide(80, thermal: .serious).serves && !decide(80, sleeping: true).serves)
+        // Plugged in, a low charge does not matter; without the setting a full battery does not help.
+        #expect(ServingPolicy.decide(PowerState(batteryPercent: 5)).serves)
+        #expect(!ServingPolicy.decide(PowerState(onBattery: true, batteryPercent: 100)).serves)
+    }
+
     @Test func pausesOnBatteryInSleepAndWhenHot() {
         let battery = ServingPolicy.decide(PowerState(onBattery: true))
         #expect(!battery.serves && !battery.keepAwake)
