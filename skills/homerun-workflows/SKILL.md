@@ -26,7 +26,7 @@ jobs that need Docker (step 3). Moving one job of a workflow is fine.
 |---|---|
 | Linux, default environment | `[self-hosted, homerun]` |
 | Linux, a certain environment | `[self-hosted, homerun-NAME]` |
-| Intel Linux (an X64 environment) | `[self-hosted, X64, homerun-NAME]` |
+| Intel Linux (an X64 environment) | `[self-hosted, homerun-x64]` |
 | macOS | `[self-hosted, homerun-macos]` |
 
 With only these labels a job waits while the Mac sleeps or is off, and GitHub fails it after 24 hours.

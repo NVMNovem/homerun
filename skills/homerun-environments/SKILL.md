@@ -34,6 +34,7 @@ homerun environments add intel --x64
 - `--cpus` and `--memory-gb` set the VM's size. A 16 GB Mac has 10 GB for jobs, so an 8 GB VM means one
   job at a time.
 - `--x64` runs Intel Linux through Rosetta, about 3 to 4 times slower. Only for what cannot run on ARM64.
+  Jobs use `[self-hosted, homerun-x64]`; `[self-hosted, homerun]` never lands on it.
 
 To remove an environment, the person uses the app.
 

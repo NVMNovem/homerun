@@ -92,7 +92,7 @@ struct EnvironmentsAdd: AsyncParsableCommand {
         try options.apply(to: &draft)
         try await save(draft, in: configuration, budget: budget, env)
         env.output.line("Building the \(name) image in the background; follow it with `homerun environments` and `homerun logs \(ImageBuild.logName(name))`.")
-        env.output.line("Jobs pick it with: runs-on: [self-hosted, homerun-\(name)]")
+        env.output.line("Jobs pick it with: runs-on: [self-hosted, \(x64 ? LabelPolicy.x64Product : "homerun-\(name)")]")
     }
 }
 
