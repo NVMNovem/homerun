@@ -9,11 +9,16 @@ XPC connection as the app and the command line, so it opens no port and adds no 
 Install Homerun first. These use `~/.local/bin/homerun`, which the installer makes (or Settings,
 Command line, in the app). Apps do not read your shell's PATH, so give them the full path.
 
-**Claude Code**, with the skills (recommended):
+**Claude Code**, with the skills (recommended). In Terminal:
 
-```text
-/plugin install homerun --marketplace NVMNovem/homerun
+```bash
+claude plugin marketplace add NVMNovem/homerun
+claude plugin install homerun@homerun
 ```
+
+Then start a new session. The Claude Mac app's local Code sessions use the same plugins, so this
+covers them too; typing `/plugin install …` in the app itself only opens its settings. Cloud sessions
+cannot reach Homerun on your Mac.
 
 Only the server: `claude mcp add --scope user homerun -- ~/.local/bin/homerun mcp`
 
