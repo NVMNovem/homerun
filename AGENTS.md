@@ -14,7 +14,8 @@ the source tree as `<Module>Tests`.
 - **Private repositories only** unless the person overrides one with a typed confirmation. Runner
   groups that allow public repositories are refused.
 - **Every registration** goes through `LabelPolicy` (self-hosted, OS, arch, and homerun; macOS runners carry
-  homerun-macos instead of homerun, or GitHub would give them jobs meant for Linux).
+  homerun-macos and X64 runners homerun-x64 instead of homerun, or GitHub would give them jobs meant
+  for ARM64 Linux).
 - **At most two macOS VMs** at once, idle runners and image builds included (`MacVirtualMachineLimit`).
 - **Only homerund** registers runners or starts VMs; the CLI and app ask it over XPC.
 - **Cleanup runs detached** from the cancelled task, or its network calls fail and runners leak.

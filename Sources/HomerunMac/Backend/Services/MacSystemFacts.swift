@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import HomerunCore
 import IOKit.ps
+import Virtualization
 
 /// Gathers ``SystemFacts`` on this Mac. The agent adds what only it knows (configuration,
 /// credential, environments).
@@ -23,9 +24,13 @@ public enum MacSystemFacts {
             agentReachable: false,
             credential: .none,
             onBattery: onBattery,
-            rosettaInstalled: fm.fileExists(atPath: "/Library/Apple/usr/libexec/oah/libRosettaRuntime"),
+            rosettaInstalled: rosettaForLinuxInstalled,
             batteryPercent: batteryPercent)
     }
+
+    /// Rosetta for Linux VMs, which is what X64 environments use. macOS can have it without Rosetta
+    /// for Mac apps, so this asks the framework that shares it into the VM.
+    static var rosettaForLinuxInstalled: Bool { VZLinuxRosettaDirectoryShare.availability == .installed }
 
     public static var performanceCores: Int { sysctlInt("hw.perflevel0.physicalcpu") ?? ProcessInfo.processInfo.activeProcessorCount }
 

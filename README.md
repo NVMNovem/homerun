@@ -38,7 +38,8 @@ Requires an Apple silicon Mac on macOS 26; macOS jobs need macOS 27.
 
 - **X64 (amd64) environments** are opt-in: add one in Environments with architecture X64. Its
   image holds the x64 runner and x86-64 toolchains, and its VMs run them through Rosetta, about 3 to
-  4 times slower. Its runners carry `X64` instead of `ARM64`; it is never the default.
+  4 times slower. Its runners carry `X64` and `homerun-x64` instead of `ARM64` and `homerun`;
+  it is never the default.
 - **macOS environments** are opt-in: add one in Environments, or with `homerun environments add-macos`.
   Every job runs in a clone of its image, at most two at once per Mac (macOS allows no more). The first
   build downloads macOS from Apple (about 25 GB) and installs it by itself; add Xcode by choosing the
@@ -53,7 +54,8 @@ Requires an Apple silicon Mac on macOS 26; macOS jobs need macOS 27.
   runtimes (`docker.io`, `podman`, …) are refused as packages.
 
 Linux runners carry `self-hosted, Linux, ARM64, homerun, homerun-<environment>`. macOS runners carry
-`homerun-macos` instead of `homerun`, so a job that asks for `[self-hosted, homerun]` always gets Linux:
+`homerun-macos` and X64 runners `homerun-x64` instead of `homerun`, so a job that asks for
+`[self-hosted, homerun]` always gets ARM64 Linux:
 
 ```yaml
 jobs:

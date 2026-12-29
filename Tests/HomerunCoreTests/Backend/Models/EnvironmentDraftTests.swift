@@ -63,7 +63,7 @@ import Testing
         #expect(draft.problem(existing: [], budget: MemoryBudget(installedBytes: 32 * gib)) == nil)
         let environment = draft.environment(existing: nil)
         #expect(environment.arch == .x64)
-        #expect(LabelPolicy.labels(for: environment) == ["self-hosted", "Linux", "X64", "homerun", "homerun-amd64"])
+        #expect(LabelPolicy.labels(for: environment) == ["self-hosted", "Linux", "X64", "homerun-x64", "homerun-amd64"])
 
         let files = ProvisionScript.downloads(for: environment.recipe!, runnerVersion: "2.340.0", arch: .x64)
         #expect(files.map(\.url.absoluteString).contains(

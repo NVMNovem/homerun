@@ -371,7 +371,7 @@ public actor RunnerPool {
                 // routes by the variable or heartbeat would never queue one here while they say
                 // "away". A working poll is what serving means here, once an image is ready.
                 if configuration.environments.contains(where: \.hasImage) {
-                    await announceServing(linux: configuration.environments.contains { $0.hasImage && $0.os == .linux })
+                    await announceServing(linux: configuration.environments.contains { $0.hasImage && LabelPolicy.takesPlainJobs($0) })
                 }
                 // With pushed events a poll only catches what an event missed.
                 try await sleep(.seconds(eventsConnected ? max(configuration.pollSeconds, Self.pollSecondsWithEvents)
@@ -525,7 +525,7 @@ public actor RunnerPool {
             if live[name]?.state == .starting { live[name]?.state = .waiting }
             if let environment = live[name]?.environment {
                 if failedStarts.removeValue(forKey: environment.name) != nil { clearProblem() }
-                await announceServing(linux: environment.os == .linux)
+                await announceServing(linux: LabelPolicy.takesPlainJobs(environment))
             }
         case let .jobStarted(job):
             live[name]?.listened = true
@@ -648,10 +648,11 @@ public actor RunnerPool {
 
     // MARK: Heartbeat (token path, M3.7)
 
-    /// The operating systems served right now, for the heartbeat. Empty while draining.
+    /// The operating systems served right now, for the heartbeat. Empty while draining. X64 does
+    /// not count as Linux: the route action sends jobs to `homerun`, which X64 runners lack.
     private var servedSystems: [RunnerOS] {
         guard serving, !draining, pausedReason == nil else { return [] }
-        return configuration.environments.filter(\.hasImage).map(\.os)
+        return configuration.environments.filter { $0.hasImage && ($0.os == .macOS || LabelPolicy.takesPlainJobs($0)) }.map(\.os)
     }
 
     private func startHeartbeat() {

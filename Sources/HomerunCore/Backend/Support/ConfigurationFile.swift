@@ -46,6 +46,10 @@ public struct ConfigurationFile: Sendable {
         if configuration.environments.contains(where: { $0.os == .linux && $0.label == LabelPolicy.macProduct }) {
             return "the name macos is for a macOS environment"
         }
+        // The same for homerun-x64, which every X64 runner carries.
+        if configuration.environments.contains(where: { $0.arch != .x64 && $0.label == LabelPolicy.x64Product }) {
+            return "the name x64 is for an X64 environment"
+        }
         if configuration.environments.contains(where: { $0.os == .macOS && $0.isDefault }) {
             return "a macOS environment cannot be the default; jobs pick it with \(LabelPolicy.macProduct) or its own label"
         }

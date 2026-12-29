@@ -95,6 +95,7 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
         }
         if os == .macOS && arch != .arm64 { return "macOS environments are ARM64 only." }
         if os == .linux && name == "macos" { return "The name macos is for a macOS environment." }
+        if arch != .x64 && name == "x64" { return "The name x64 is for an X64 environment." }
         if let problem = recipe.problem { return problem }
         if os == .macOS && memoryGB < 4 { return "A macOS VM needs at least 4 GB." }
         if cpus < 1 { return "A VM needs at least one CPU." }
@@ -126,7 +127,7 @@ public struct EnvironmentDraft: Sendable, Equatable, Identifiable {
     public static let x64Limits = """
         Runs Intel (amd64) Linux binaries through Rosetta: builds are about 3 to 4 times slower than \
         ARM64, and Rosetta must be installed on this Mac (macOS offers it the first time). Jobs pick it \
-        with `X64` or its own label.
+        with `homerun-x64` or its own label.
         """
 
     /// `configuration` with this environment added or replaced.

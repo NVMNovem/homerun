@@ -50,6 +50,31 @@ import Testing
         #expect(LabelPolicy.environment(for: other, in: envs) == nil)
     }
 
+    @Test func x64RunnersNeverTakeJobsMeantForARM64Linux() throws {
+        let x64 = RunnerEnvironment(name: "intel", arch: .x64, rootfs: "/i.ext4", isDefault: false)
+        let labels = LabelPolicy.labels(for: x64, extra: ["Homerun", "homerun-macos", "gpu"])
+        #expect(labels == ["self-hosted", "Linux", "X64", "homerun-x64", "homerun-intel", "gpu"])
+        #expect(!LabelPolicy.labels(for: environment(), extra: ["homerun-x64"]).contains("homerun-x64"))
+        try LabelPolicy.validate(labels, os: .linux, arch: .x64)
+        #expect(throws: HomerunError.self) {
+            try LabelPolicy.validate(["self-hosted", "Linux", "X64", "homerun"], os: .linux, arch: .x64)
+        }
+        #expect(!LabelPolicy.matches(job: ["self-hosted", "homerun"], runner: labels))
+        #expect(!LabelPolicy.matches(job: ["homerun"], runner: labels))
+        #expect(LabelPolicy.matches(job: ["self-hosted", "homerun-x64"], runner: labels))
+        #expect(LabelPolicy.matches(job: ["homerun-x64"], runner: labels))
+        #expect(LabelPolicy.matches(job: ["self-hosted", "homerun-intel"], runner: labels))
+        #expect(!LabelPolicy.takesPlainJobs(x64))
+        #expect(LabelPolicy.takesPlainJobs(environment()))
+        // An ARM64 environment named x64 would carry the label of the X64 ones.
+        let scope = RunnerScope.repositories(["o/r"])
+        let arm = PoolConfiguration(scope: scope, environments: [environment(), environment("x64", isDefault: false)])
+        #expect(ConfigurationFile.problem(in: arm)?.contains("x64") == true)
+        let intel = PoolConfiguration(scope: scope, environments: [
+            environment(), RunnerEnvironment(name: "x64", arch: .x64, rootfs: "/i.ext4", isDefault: false)])
+        #expect(ConfigurationFile.problem(in: intel) == nil)
+    }
+
     @Test func macRunnersNeverCarryTheLinuxLabel() throws {
         let mac = LabelPolicy.labels(for: macEnvironment("xcode"), extra: ["Homerun", "gpu"])
         #expect(mac == ["self-hosted", "macOS", "ARM64", "homerun-macos", "homerun-xcode", "gpu"])

@@ -101,6 +101,20 @@ import Testing
         task.cancel(); await task.value
     }
 
+    /// Jobs routed by the variable or the heartbeat ask for `homerun`, which X64 runners lack.
+    @Test func anX64RunnerAnnouncesNoPlainLinux() async {
+        let registry = FakeRegistry(), host = FakeHost()
+        let x64 = RunnerEnvironment(name: "x64", arch: .x64, rootfs: "/x.ext4", isDefault: false)
+        let pool = pool(Self.org, [x64, macEnvironment()], memory: 128, registry: registry, host: host,
+                        fallback: FallbackVariable(), heartbeat: HeartbeatVariable())
+        let task = Task { await pool.run() }
+        #expect(await eventually { await host.machines.count == 2 })
+        for machine in await host.machines { machine.listen() }
+        #expect(await eventually { Heartbeat.parse(await registry.values(of: "HOMERUN_HEARTBEAT").last)?.os == ["macos"] })
+        #expect(await registry.variables == ["ubuntu-24.04"])      // reconcile's reset only
+        task.cancel(); await task.value
+    }
+
     @Test func aRunnerThatNeverListensIsAProblemNotATightLoop() async {
         let registry = FakeRegistry(), host = FakeHost()
         let pool = pool(Self.org, [macEnvironment()], memory: 32, registry: registry, host: host)
